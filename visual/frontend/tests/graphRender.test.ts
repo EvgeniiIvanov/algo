@@ -4,9 +4,6 @@
 // с порядком, оба представления (список и матрица смежности), изолированные
 // вершины и граф без рёбер. DOM ниже публичного renderer-интерфейса
 // не проверяем.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { MAX_GRAPH_EDGES, MAX_GRAPH_VERTICES } from "../src/graph";
 import { isGraphFrame, renderFrame } from "../src/render";
@@ -47,16 +44,6 @@ const GRAPH_NODE_ACTIVE_SCALE = 1.1;
 /** Масштаб подсветки посещённой вершины — зеркало style.css
  * (.graph-node.visited scale(1.05)) и render.ts (GRAPH_NODE_VISITED_SCALE). */
 const GRAPH_NODE_VISITED_SCALE = 1.05;
-
-/** Тело CSS-правила из style.css: текст между скобками точного селектора.
- * jsdom не считает каскад стилей, а баги позиционирования ячеек живут
- * именно в каскаде — правило проверяется по тексту. */
-function cssRuleBody(css: string, selector: string): string {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
-  if (match === null) throw new Error(`в style.css нет правила ${selector}`);
-  return match[1];
-}
 
 /**
  * bbox дуги из атрибута d («M sx sy A r r 0 large sweep ex ey») — так, как
@@ -540,27 +527,70 @@ describe("renderFrame: шаги DFS", () => {
     expect(visitedCell?.classList.contains("visited")).toBe(true);
     expect(visitedCell?.classList.contains("active")).toBe(false);
     checkArrow(visitedSnap, visitedDom.containerEl);
+    // Вход в уже посещённую вершину: цель ребра 0→1 и активна, и
+    // посещённа. Precedence: масштаб active (1.1) старше visited (1.05) —
+    // зеркало style.css .graph-node.visited.active: обрезка считает
+    // полусторону ×1.1, остриё стоит на границе активной ячейки — не под
+    // разросшейся ячейкой и не оторвано от неё.
+    const bothSnap: GraphSnapshot = {
+      ...startSnapshot({ directed: true }),
+      active: 1,
+      path: [0, 1],
+      visited: [
+        { vertex: 0, position: 1 },
+        { vertex: 1, position: 2 },
+      ],
+    };
+    const bothDom = renderToDOM(graphFrame(bothSnap));
+    const bothCell = vertexCell(bothDom.containerEl, 1);
+    expect(bothCell?.classList.contains("visited")).toBe(true);
+    expect(bothCell?.classList.contains("active")).toBe(true);
+    checkArrow(bothSnap, bothDom.containerEl);
   });
 
-  it("посещённая неактивная вершина остаётся центрированной (regression, каскад style.css)", () => {
-    // Generic .cell.visited (scale 1.05, специфичность 0-2-0) перебивал
-    // центрирование .graph-node (translate(-50%, -50%), 0-1-0): посещённая
-    // вершина уезжала из своего центра на полстороны, а рёбра SVG оставались
-    // на местах — остриё и конец ребра отрывались от ячейки. Правило
-    // .graph-node.visited обязано нести translate вместе с масштабом;
-    // active+visited — масштаб active (1.1), как считает обрезка render.ts.
-    // Путь — строкой через fileURLToPath: глобальный в jsdom URL не умеет
-    // базу file:// и уводит относительный путь на http://localhost.
-    const css = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), "..", "src", "style.css"),
-      "utf8",
-    );
-    expect(cssRuleBody(css, ".graph-node.visited")).toContain(
-      "transform: translate(-50%, -50%) scale(1.05)",
-    );
-    expect(cssRuleBody(css, ".graph-node.visited.active")).toContain(
-      "transform: translate(-50%, -50%) scale(1.1)",
-    );
+  it("посещённая вершина: ячейка стоит в координате вершины, рёбра сходятся в её якорь (regression)", () => {
+    // Центрирование посещённой вершины несёт каскад style.css (translate
+    // вместе с масштабом 1.05 — generic .cell.visited иначе перебивает
+    // центр .graph-node); jsdom каскад не считает, а файлы реализации
+    // ниже публичного шва тест не читает. Шов проверяет свою половину
+    // контракта: renderFrame ставит ячейку посещённой вершины в координату
+    // вершины снимка — ту же точку graphPt, где сходятся концы рёбер SVG.
+    // Уехавший центр виден на шве как отрыв: якорь ячейки не совпадает
+    // с координатой вершины либо конец ребра уходит мимо якоря.
+    const snap: GraphSnapshot = {
+      ...startSnapshot(),
+      active: 0,
+      path: [0],
+      visited: [
+        { vertex: 0, position: 1 },
+        { vertex: 1, position: 2 },
+        { vertex: 3, position: 3 },
+      ],
+    };
+    const { containerEl } = renderToDOM(graphFrame(snap));
+    for (const v of snap.vertices) {
+      const cell = vertexCell(containerEl, v.id) as HTMLDivElement;
+      // Ячейка — в координате вершины снимка независимо от посещённости:
+      // рендер не смещает якорь и не компенсирует сдвиг подгонкой рёбер.
+      expect(parseFloat(cell.style.left)).toBe(canvasPt(v.x));
+      expect(parseFloat(cell.style.top)).toBe(canvasPt(v.y));
+      // Центрирование и масштаб — каскаду style.css: inline-transform на
+      // ячейку не пишем (inline перебил бы масштаб .graph-node.visited.active,
+      // где active 1.1 старше visited 1.05).
+      expect(cell.style.transform).toBe("");
+    }
+    // Концы рёбер сходятся в якоря ячеек посещённых вершин (undirected-линия
+    // идёт center-to-center): ячейка и ребро делят одну точку — при верном
+    // каскаде посещённая вершина стоит ровно на своём ребре.
+    for (const e of snap.edges) {
+      const line = containerEl.querySelector(`line.graph-edge[data-edge='${e.from}-${e.to}']`);
+      const from = snap.vertices[e.from];
+      const to = snap.vertices[e.to];
+      expect(line?.getAttribute("x1")).toBe(String(canvasPt(from.x)));
+      expect(line?.getAttribute("y1")).toBe(String(canvasPt(from.y)));
+      expect(line?.getAttribute("x2")).toBe(String(canvasPt(to.x)));
+      expect(line?.getAttribute("y2")).toBe(String(canvasPt(to.y)));
+    }
   });
 
   it("перерисовывает снимок целиком: подсветки не переживают кадр", () => {
