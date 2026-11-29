@@ -750,8 +750,13 @@ code {
 .graph-node {
   position: absolute;
   transform: translate(-50%, -50%);
-  width: 36px;
-  height: 36px;
+  /* Диаметр ячейки — 8.6% холста (при максимуме 420px это ≈36px): радиус
+     вершины в единицах viewBox постоянен (4.3, render.ts) при любой ширине
+     холста — обрезка directed-рёбер и поля петель считаются от одного и
+     того же радиуса, ячейки не уезжают за край на узких экранах. */
+  width: 8.6%;
+  height: auto;
+  aspect-ratio: 1 / 1;
   display: flex;
   align-items: center;
   justify-content: center;
