@@ -5,6 +5,7 @@
 // вершины и граф без рёбер. DOM ниже публичного renderer-интерфейса
 // не проверяем.
 import { describe, expect, it } from "vitest";
+import { MAX_GRAPH_EDGES, MAX_GRAPH_VERTICES } from "../src/graph";
 import { isGraphFrame, renderFrame } from "../src/render";
 import type { Frame, GraphSnapshot } from "../src/types";
 import { makeFrame, renderToDOM } from "./renderTestHelpers";
@@ -31,9 +32,14 @@ function canvasPt(c: number): number {
   return GRAPH_LAYOUT_MARGIN + (c + 1) * (50 - GRAPH_LAYOUT_MARGIN);
 }
 
-/** Радиус ячейки вершины в процентах холста — зеркало style.css (.graph-node:
- * диаметр 8.6%) и render.ts (GRAPH_NODE_RADIUS = 4.3 единицы viewBox). */
-const GRAPH_NODE_RADIUS = 4.3;
+/** Полусторона ячейки вершины в процентах холста — зеркало style.css
+ * (.graph-node: сторона 6.4%) и render.ts (GRAPH_NODE_HALF_SIDE = 3.2
+ * единицы viewBox). */
+const GRAPH_NODE_HALF_SIDE = 3.2;
+
+/** Масштаб подсветки активной вершины — зеркало style.css
+ * (.graph-node.active scale(1.1)) и render.ts (GRAPH_NODE_ACTIVE_SCALE). */
+const GRAPH_NODE_ACTIVE_SCALE = 1.1;
 
 /**
  * bbox дуги из атрибута d («M sx sy A r r 0 large sweep ex ey») — так, как
@@ -71,9 +77,15 @@ function arcBBox(d: string): [number, number, number, number] {
   if (center === undefined) throw new Error(`флаги дуги не сходятся: ${d}`);
   const span = spanOf(center);
   const a1 = angleOf(center, sx, sy);
+  // Разница углов нормализуется в [0, 2π) по модулю: экстремум может
+  // отстоять от начала дуги «через ноль» — сырая разность тогда превышает
+  // 2π (или отрицательна), и старая нормализация «только вверх» пропускала
+  // такие точки — bbox дуги получался обрезанным, и тест пропускал петли,
+  // клипающиеся краем холста.
+  const TWO_PI = 2 * Math.PI;
   const covers = (a: number) => {
-    let diff = (a - a1) * (sweep === 1 ? 1 : -1);
-    while (diff < 0) diff += 2 * Math.PI;
+    const raw = (a - a1) * (sweep === 1 ? 1 : -1);
+    const diff = ((raw % TWO_PI) + TWO_PI) % TWO_PI;
     return diff <= Math.abs(span) + 1e-9;
   };
   const xs = [sx, ex];
@@ -406,48 +418,87 @@ describe("renderFrame: шаги DFS", () => {
     ).toBeNull();
   });
 
-  it("остриё directed-ребра не прячется под ячейкой цели (regression)", () => {
+  it("остриё directed-ребра не прячется под квадратной ячейкой цели (regression)", () => {
     // Линия directed-ребра больше не идёт center-to-center: она обрезается у
     // границы ячейки цели, чтобы стрелка (marker-end) не тонула под
-    // непрозрачной ячейкой вершины. Проверяем фактическую геометрию против
-    // центра ячейки цели, как его отрисовал рендерер (проценты ячейки — те
-    // же единицы viewBox): остриё маркера — на границе ячейки или снаружи
-    // неё, тело стрелки — снаружи.
-    const snap = startSnapshot({ directed: true });
-    const { containerEl } = renderToDOM(graphFrame(snap));
-    const marker = containerEl.querySelector("marker#graph-arrow");
-    expect(marker).not.toBeNull();
-    // Остриё (x=10 в marker viewBox 0..10) выдаётся за конец линии на
-    // (10 - refX) * markerWidth / 10 единиц viewBox по направлению линии.
-    const refX = Number(marker?.getAttribute("refX"));
-    const markerWidth = Number(marker?.getAttribute("markerWidth"));
-    const tipPastEnd = (10 - refX) * (markerWidth / 10);
-    for (const e of snap.edges) {
-      const line = containerEl.querySelector(`line.graph-edge[data-edge='${e.from}-${e.to}']`);
-      expect(line).not.toBeNull();
-      const x1 = Number(line?.getAttribute("x1"));
-      const y1 = Number(line?.getAttribute("y1"));
-      const x2 = Number(line?.getAttribute("x2"));
-      const y2 = Number(line?.getAttribute("y2"));
-      // Центр ячейки цели — из позиционирования самой ячейки (viewBox 0..100
-      // растянут на квадратный холст, поэтому проценты ячейки совпадают
-      // с единицами viewBox; ячейка центрирована translate(-50%, -50%)).
-      const cell = vertexCell(containerEl, e.to) as HTMLDivElement;
-      const cx = parseFloat(cell.style.left);
-      const cy = parseFloat(cell.style.top);
-      const full = Math.hypot(cx - x1, cy - y1);
-      // Направление линии source→target — остриё выдаётся вдоль него.
-      const tipX = x2 + ((cx - x1) / full) * tipPastEnd;
-      const tipY = y2 + ((cy - y1) / full) * tipPastEnd;
-      const tipDist = Math.hypot(tipX - cx, tipY - cy);
-      expect(tipDist).toBeGreaterThanOrEqual(GRAPH_NODE_RADIUS - 1e-9);
-      // Хвост стрелки (x=0 маркера) — позади конца линии, дальше от центра
-      // цели: вся стрелка лежит снаружи ячейки, на линии.
-      const tailDist = Math.hypot(x2 - cx, y2 - cy) + refX * (markerWidth / 10);
-      expect(tailDist).toBeGreaterThanOrEqual(GRAPH_NODE_RADIUS - 1e-9);
-      // Обрезка не съела ребро: линия осталась длиной не меньше радиуса.
-      expect(Math.hypot(x2 - x1, y2 - y1)).toBeGreaterThanOrEqual(GRAPH_NODE_RADIUS);
-    }
+    // непрозрачной ячейкой вершины. Ячейка — скруглённый КВАДРАТ со стороной
+    // 6.4% холста (полусторона 3.2 единицы viewBox), активная вершина
+    // рисуется с масштабом 1.1 — поэтому геометрия проверяется против
+    // квадрата (max(|dx|, |dy|) от центра цели), а не против радиальной
+    // окружности: на диагональных рёбрах n=4 (ребро 0→1 идёт ровно под 45°)
+    // старая радиальная обрезка 4.3 оставляла остриё внутри квадрата
+    // (4.3·cos45° ≈ 3.04 < 3.2), а радиальная проверка это пропускала.
+    const checkArrow = (snapshot: GraphSnapshot, containerEl: HTMLElement) => {
+      const marker = containerEl.querySelector("marker#graph-arrow");
+      expect(marker).not.toBeNull();
+      // Остриё (x=10 в marker viewBox 0..10) выдаётся за конец линии на
+      // (10 - refX) * markerWidth / 10 единиц viewBox по направлению линии;
+      // треугольник тянется от острия назад по линии на markerWidth единиц
+      // и имеет полуширину markerWidth / 2.
+      const refX = Number(marker?.getAttribute("refX"));
+      const markerWidth = Number(marker?.getAttribute("markerWidth"));
+      const tipPastEnd = (10 - refX) * (markerWidth / 10);
+      for (const e of snapshot.edges) {
+        const line = containerEl.querySelector(`line.graph-edge[data-edge='${e.from}-${e.to}']`);
+        expect(line).not.toBeNull();
+        const x1 = Number(line?.getAttribute("x1"));
+        const y1 = Number(line?.getAttribute("y1"));
+        const x2 = Number(line?.getAttribute("x2"));
+        const y2 = Number(line?.getAttribute("y2"));
+        // Центр ячейки цели — из позиционирования самой ячейки (viewBox
+        // 0..100 растянут на квадратный холст, поэтому проценты ячейки
+        // совпадают с единицами viewBox; ячейка центрирована
+        // translate(-50%, -50%)).
+        const cell = vertexCell(containerEl, e.to) as HTMLDivElement;
+        const cx = parseFloat(cell.style.left);
+        const cy = parseFloat(cell.style.top);
+        const full = Math.hypot(cx - x1, cy - y1);
+        // Направление линии source→target и нормаль к ней.
+        const ux = (cx - x1) / full;
+        const uy = (cy - y1) / full;
+        const nx = -uy;
+        const ny = ux;
+        // Остриё маркера — на линии или чуть за её концом.
+        const tipX = x2 + ux * tipPastEnd;
+        const tipY = y2 + uy * tipPastEnd;
+        // Полусторона ячейки цели: активная вершина рисуется крупнее (×1.1).
+        const half =
+          GRAPH_NODE_HALF_SIDE * (snapshot.active === e.to ? GRAPH_NODE_ACTIVE_SCALE : 1);
+        const squareDist = (px: number, py: number) =>
+          Math.max(Math.abs(px - cx), Math.abs(py - cy));
+        // Остриё — на границе квадрата ячейки цели: снаружи непрозрачной
+        // ячейки (скруглённые углы срезают квадрат внутрь) и не оторвано
+        // от неё — ребро остаётся присоединённым к вершине.
+        expect(squareDist(tipX, tipY)).toBeGreaterThanOrEqual(half - 1e-9);
+        expect(squareDist(tipX, tipY)).toBeLessThanOrEqual(half + 1e-6);
+        // Углы основания стрелки — тоже вне квадрата ячейки: вся стрелка
+        // лежит снаружи, на линии.
+        const baseX = tipX - ux * markerWidth;
+        const baseY = tipY - uy * markerWidth;
+        for (const side of [1, -1]) {
+          const cornerX = baseX + nx * ((markerWidth / 2) * side);
+          const cornerY = baseY + ny * ((markerWidth / 2) * side);
+          expect(squareDist(cornerX, cornerY)).toBeGreaterThanOrEqual(half - 1e-9);
+        }
+        // Обрезка не съела ребро: линия осталась длиной не меньше полустороны.
+        expect(Math.hypot(x2 - x1, y2 - y1)).toBeGreaterThanOrEqual(GRAPH_NODE_HALF_SIDE);
+      }
+    };
+    // Стартовый кадр: остриё у границы обычной ячейки, включая диагональные
+    // рёбра 0→1 и 1→3.
+    const startSnap = startSnapshot({ directed: true });
+    const startDom = renderToDOM(graphFrame(startSnap));
+    checkArrow(startSnap, startDom.containerEl);
+    // Кадр с активной вершиной 1 — целью диагонального ребра 0→1:
+    // разросшаяся (×1.1) ячейка не прячет остриё.
+    const activeSnap: GraphSnapshot = {
+      ...startSnapshot({ directed: true }),
+      active: 1,
+      path: [0, 1],
+      visited: [{ vertex: 0, position: 1 }],
+    };
+    const activeDom = renderToDOM(graphFrame(activeSnap));
+    checkArrow(activeSnap, activeDom.containerEl);
   });
 
   it("перерисовывает снимок целиком: подсветки не переживают кадр", () => {
@@ -528,10 +579,10 @@ describe("renderFrame: геометрия холста", () => {
       const cell = vertexCell(containerEl, v.id) as HTMLDivElement;
       const left = parseFloat(cell.style.left);
       const top = parseFloat(cell.style.top);
-      expect(left).toBeGreaterThanOrEqual(GRAPH_NODE_RADIUS);
-      expect(left).toBeLessThanOrEqual(100 - GRAPH_NODE_RADIUS);
-      expect(top).toBeGreaterThanOrEqual(GRAPH_NODE_RADIUS);
-      expect(top).toBeLessThanOrEqual(100 - GRAPH_NODE_RADIUS);
+      expect(left).toBeGreaterThanOrEqual(GRAPH_NODE_HALF_SIDE);
+      expect(left).toBeLessThanOrEqual(100 - GRAPH_NODE_HALF_SIDE);
+      expect(top).toBeGreaterThanOrEqual(GRAPH_NODE_HALF_SIDE);
+      expect(top).toBeLessThanOrEqual(100 - GRAPH_NODE_HALF_SIDE);
     }
   });
 
@@ -606,7 +657,21 @@ describe("renderFrame: геометрия холста", () => {
         Math.hypot(x0 - vx, y1 - vy),
         Math.hypot(x1 - vx, y1 - vy),
       );
-      expect(farthest).toBeGreaterThan(GRAPH_NODE_RADIUS);
+      expect(farthest).toBeGreaterThan(GRAPH_NODE_HALF_SIDE);
+      // Внешняя точка «пузыря» — центр дуги минус/плюс радиус по направлению
+      // от центра холста — обязана попасть в bbox. Для карточных вершин это
+      // направление осевое: экстремум — точная координата (вершина 0
+      // наверху: y = canvasPt(-1) − offset − radius = 1). Нормализация углов
+      // в arcBBox раньше теряла такой экстремум (разность углов «через
+      // ноль» превышала 2π), bbox получался обрезанным и клип петли краем
+      // холста оставался бы незаметенным.
+      const LOOP_OFFSET = 10; // зеркала render.ts (graphSelfLoopPath)
+      const LOOP_RADIUS = 5;
+      const outward = LOOP_OFFSET + LOOP_RADIUS;
+      if (id === 0) expect(y0).toBeCloseTo(canvasPt(-1) - outward, 6);
+      if (id === 1) expect(x1).toBeCloseTo(canvasPt(1) + outward, 6);
+      if (id === 2) expect(y1).toBeCloseTo(canvasPt(1) + outward, 6);
+      if (id === 3) expect(x0).toBeCloseTo(canvasPt(-1) - outward, 6);
     }
   });
 
@@ -628,5 +693,163 @@ describe("renderFrame: геометрия холста", () => {
     expect(containerEl.querySelectorAll("line.graph-edge")).toHaveLength(1);
     const loop = containerEl.querySelector("path.graph-edge[data-edge='1-1']");
     expect(loop?.getAttribute("marker-end")).toBe("url(#graph-arrow)");
+  });
+
+  /** Плотный граф на максимуме визуального диапазона: 20 вершин и ровно
+   * 100 рёбер — все простые хорды-дуги длин 1..5 по круговой раскладке
+   * (валидный простой граф: без дубликатов, в пределах лимита рёбер). */
+  function denseSnapshot20(): GraphSnapshot {
+    const n = MAX_GRAPH_VERTICES;
+    const edges: GraphSnapshot["edges"] = [];
+    const adjacencyList: number[][] = Array.from({ length: n }, () => []);
+    const matrix = Array.from({ length: n }, () => Array<number>(n).fill(0));
+    for (let k = 1; k <= 5; k++) {
+      for (let i = 0; i < n; i++) {
+        const to = (i + k) % n;
+        edges.push({ from: i, to });
+        adjacencyList[i].push(to);
+        matrix[i][to] = 1;
+      }
+    }
+    for (const row of adjacencyList) row.sort((a, b) => a - b);
+    return startSnapshot({ vertices: circlePositions(n), edges, adjacencyList, matrix });
+  }
+
+  /**
+   * Параметрический интервал t ∈ [0, 1] отрезка a→b внутри квадрата
+   * с центром (cx, cy) и полустороной half — пересечение «плит» по двум
+   * осям (алгоритм Лианга — Барски). null — отрезок квадрат не пересекает.
+   */
+  function segmentInSquareInterval(
+    a: [number, number],
+    b: [number, number],
+    cx: number,
+    cy: number,
+    half: number,
+  ): [number, number] | null {
+    let lo = 0;
+    let hi = 1;
+    for (let d = 0; d < 2; d++) {
+      const from = d === 0 ? a[0] : a[1];
+      const to = d === 0 ? b[0] : b[1];
+      const dd = to - from;
+      if (Math.abs(dd) < 1e-12) {
+        if (Math.abs(from - (d === 0 ? cx : cy)) > half) return null;
+        continue;
+      }
+      const c = d === 0 ? cx : cy;
+      let t0 = (c - half - from) / dd;
+      let t1 = (c + half - from) / dd;
+      if (t0 > t1) [t0, t1] = [t1, t0];
+      lo = Math.max(lo, t0);
+      hi = Math.min(hi, t1);
+    }
+    return hi > lo ? [lo, hi] : null;
+  }
+
+  it("плотный граф на максимуме (20 вершин, 100 рёбер): рёбра не тонут под ячейками (regression)", () => {
+    // Ячейка — квадрат со стороной 6.4% холста (полусторона 3.2 единицы
+    // viewBox, зеркало style.css .graph-node). Раньше сторона была 8.6%
+    // (полусторона 4.3): по диагональным хордам соседних вершин (n=20:
+    // рёбра 2–3, 7–8, … идут ровно под 45°) полудиагонали ячеек
+    // (4.3·√2 ≈ 6.08) в сумме перекрывали хорду 10.64 — ячейки налегали
+    // друг на друга и прятали ребро целиком. Проверяем против квадратов
+    // ячеек и реальной геометрии холста (viewBox 0..100, поля 16): у каждой
+    // соседней пары ячеек есть зазор хотя бы по одной оси, а у каждого
+    // ребра — видимый промежуток вне всех ячеек вершин не меньше 1 единицы
+    // viewBox (≈4.2px при максимальной ширине холста 420px в style.css,
+    // ≈2.8px на узком экране 280px — видно на обеих ширинах).
+    const snap = denseSnapshot20();
+    expect(snap.edges).toHaveLength(MAX_GRAPH_EDGES);
+    const { containerEl } = renderToDOM(graphFrame(snap));
+
+    const centers = new Map<number, [number, number]>();
+    for (const v of snap.vertices) {
+      const cell = vertexCell(containerEl, v.id) as HTMLDivElement;
+      centers.set(v.id, [parseFloat(cell.style.left), parseFloat(cell.style.top)]);
+    }
+    const halfOf = (id: number) =>
+      GRAPH_NODE_HALF_SIDE * (snap.active === id ? GRAPH_NODE_ACTIVE_SCALE : 1);
+
+    // Ячейки соседних вершин не перекрываются: квадраты налегают друг на
+    // друга только при совпадении ОБЕИХ координатных проекций — паре
+    // достаточно зазора хотя бы по одной оси.
+    for (let i = 0; i < MAX_GRAPH_VERTICES - 1; i++) {
+      const [ax, ay] = centers.get(i) as [number, number];
+      const [bx, by] = centers.get(i + 1) as [number, number];
+      const gap = Math.max(Math.abs(ax - bx), Math.abs(ay - by)) - 2 * GRAPH_NODE_HALF_SIDE;
+      expect(gap).toBeGreaterThanOrEqual(0);
+    }
+
+    // У каждого ребра есть видимый промежуток: доля длины линии вне всех
+    // 20 квадратов ячеек — не меньше 1 единицы viewBox.
+    for (const e of snap.edges) {
+      const a = centers.get(e.from) as [number, number];
+      const b = centers.get(e.to) as [number, number];
+      const line = containerEl.querySelector(`line.graph-edge[data-edge='${e.from}-${e.to}']`);
+      expect(line).not.toBeNull();
+      // Линия рендерится между центрами ячеек — совпадает с хордой.
+      expect(Number(line?.getAttribute("x1"))).toBeCloseTo(a[0], 9);
+      expect(Number(line?.getAttribute("y1"))).toBeCloseTo(a[1], 9);
+      expect(Number(line?.getAttribute("x2"))).toBeCloseTo(b[0], 9);
+      expect(Number(line?.getAttribute("y2"))).toBeCloseTo(b[1], 9);
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const intervals: [number, number][] = [];
+      for (const v of snap.vertices) {
+        const [cx, cy] = centers.get(v.id) as [number, number];
+        const inside = segmentInSquareInterval(a, b, cx, cy, halfOf(v.id));
+        if (inside !== null) intervals.push(inside);
+      }
+      intervals.sort((p, q) => p[0] - q[0]);
+      let covered = 0;
+      let cursor = -1;
+      let cursorHi = -1;
+      for (const [lo, hi] of intervals) {
+        if (lo > cursorHi) {
+          if (cursorHi > cursor) covered += cursorHi - cursor;
+          cursor = lo;
+          cursorHi = hi;
+        } else {
+          cursorHi = Math.max(cursorHi, hi);
+        }
+      }
+      if (cursorHi > cursor) covered += cursorHi - cursor;
+      const visible = length * (1 - covered);
+      expect(visible).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("плотный directed-граф: остриё диагонального ребра видно в зазоре между ячейками", () => {
+    // На максимуме (20 вершин) зазор между соседними ячейками мал — стрелка
+    // диагонального ребра 2→3 (ровно 45°) обязана торчать в нём: остриё
+    // вне квадрата обеих ячеек — и цели, и источника, включая кадр с
+    // активной целью (ячейка цели разрастается ×1.1).
+    const base = denseSnapshot20();
+    const directedSnap: GraphSnapshot = { ...base, directed: true };
+    const renderAndCheck = (snapshot: GraphSnapshot) => {
+      const { containerEl } = renderToDOM(graphFrame(snapshot));
+      const line = containerEl.querySelector("line.graph-edge[data-edge='2-3']");
+      expect(line).not.toBeNull();
+      const [x2, y2] = [Number(line?.getAttribute("x2")), Number(line?.getAttribute("y2"))];
+      const squareMargin = (id: number, px: number, py: number) => {
+        const cell = vertexCell(containerEl, id) as HTMLDivElement;
+        const half = GRAPH_NODE_HALF_SIDE * (snapshot.active === id ? GRAPH_NODE_ACTIVE_SCALE : 1);
+        return (
+          Math.max(Math.abs(px - parseFloat(cell.style.left)), Math.abs(py - parseFloat(cell.style.top))) -
+          half
+        );
+      };
+      // Остриё — на границе квадрата цели или снаружи, и не внутри
+      // квадрата источника.
+      expect(squareMargin(3, x2, y2)).toBeGreaterThanOrEqual(-1e-9);
+      expect(squareMargin(2, x2, y2)).toBeGreaterThan(0);
+    };
+    renderAndCheck(directedSnap);
+    renderAndCheck({
+      ...directedSnap,
+      active: 3,
+      path: [2, 3],
+      visited: [{ vertex: 2, position: 1 }],
+    });
   });
 });
