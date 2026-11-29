@@ -6,6 +6,7 @@
 // нас интересует только парсинг одной порции данных.
 // См. tests/sse.test.ts.
 
+import type { GraphScenario } from "./graph";
 import type { Frame } from "./types";
 
 /** Один кадр из SSE-порции. Бросает Error, если данных нет или JSON кривой. */
@@ -191,6 +192,29 @@ export function buildBSTRunURL(script: string): string {
 export function buildTrieRunURL(script: string): string {
   const params = new URLSearchParams({ script });
   return runURL("trie", params);
+}
+
+/**
+ * Построить URL запуска Run графа: число вершин, рёбра парами «u v» по
+ * одной на строку (URLSearchParams кодирует перевод строки), режим графа
+ * и start/target по режиму. Сценарий уже разобран и валидирован на фронте
+ * (graph.ts) — здесь только сериализация: start уходит для dfs/bfs,
+ * target — только для bfs.
+ */
+export function buildGraphRunURL(scenario: GraphScenario): string {
+  const params = new URLSearchParams({
+    vertices: String(scenario.vertices),
+    edges: scenario.edges.map((e) => `${e.u} ${e.v}`).join("\n"),
+    directed: String(scenario.directed),
+    mode: scenario.mode,
+  });
+  if (scenario.start !== null) {
+    params.set("start", String(scenario.start));
+  }
+  if (scenario.target !== null) {
+    params.set("target", String(scenario.target));
+  }
+  return runURL("graph", params);
 }
 
 /**

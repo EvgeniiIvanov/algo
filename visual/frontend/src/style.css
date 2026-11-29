@@ -690,3 +690,146 @@ code {
 .trie-result {
   color: #b45309;
 }
+
+/* Кадр kind="graph" (граф на круговой раскладке): холст с SVG-рёбрами
+   и ячейками вершин поверх, оба представления рядом — список и матрица
+   смежности. */
+.graph {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.graph-mode {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.graph-canvas {
+  position: relative;
+  height: 320px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+}
+
+.graph-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.graph-edge {
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+/* Проверяемое ребро шага: спуск или пропуск — заметная подсветка. */
+.graph-edge.active {
+  stroke: var(--mid);
+  stroke-width: 4;
+}
+
+.graph-edge.active[data-state="discover"] {
+  stroke: var(--accent);
+}
+
+.graph-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+}
+
+/* Вершины пути рекурсии: путь от старта до активной вершины. */
+.graph-node.on-path {
+  border-color: var(--accent);
+}
+
+.graph-node.active {
+  background: var(--mid);
+  border-color: #b45309;
+  color: white;
+  transform: translate(-50%, -50%) scale(1.1);
+}
+
+.graph-node.visited {
+  background: #dcfce7;
+  border-color: var(--found);
+}
+
+/* Номер посещения — в правом верхнем углу ячейки вершины. */
+.graph-node.visited::after {
+  content: attr(data-visited-position);
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--found);
+  color: white;
+  font-size: 11px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.graph-representations {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.graph-adjacency,
+.graph-matrix {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 14px;
+}
+
+.graph-representation-label {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.graph-adj-vertex {
+  display: inline-block;
+  min-width: 24px;
+  font-weight: 600;
+}
+
+.graph-adj-neighbor {
+  display: inline-block;
+  min-width: 20px;
+  text-align: center;
+  background: var(--in-range);
+  border-radius: 4px;
+  margin-right: 4px;
+  padding: 0 4px;
+}
+
+.graph-matrix-row {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.graph-matrix-cell {
+  width: 22px;
+  text-align: center;
+  background: var(--out);
+  border-radius: 4px;
+}
+
+.graph-edge-check {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+}

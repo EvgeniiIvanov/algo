@@ -8,12 +8,14 @@ export const KIND_HASH_TABLE = "hash-table" as const;
 export const KIND_SORT = "sort" as const;
 export const KIND_TREE = "tree" as const;
 export const KIND_TRIE = "trie" as const;
+export const KIND_GRAPH = "graph" as const;
 export type ArrayKind = typeof KIND_ARRAY;
 export type StructureKind = typeof KIND_STRUCTURE;
 export type HashTableKind = typeof KIND_HASH_TABLE;
 export type SortKind = typeof KIND_SORT;
 export type TreeKind = typeof KIND_TREE;
 export type TrieKind = typeof KIND_TRIE;
+export type GraphKind = typeof KIND_GRAPH;
 export type Kind =
   | ArrayKind
   | StructureKind
@@ -21,6 +23,7 @@ export type Kind =
   | SortKind
   | TreeKind
   | TrieKind
+  | GraphKind
   | (string & { readonly __brand?: unique symbol });
 
 /** Снимок массива — `Data` кадра для бинарного поиска. */
@@ -345,6 +348,79 @@ export interface TrieSnapshot {
   operation: string;
 }
 
+/**
+ * Состояния проверки ребра в кадре графа — закрытое множество (зеркало
+ * render.GraphEdge*): "discover" — сосед не посещён, рекурсивный спуск;
+ * "skip" — сосед уже посещён, ребро пропускается.
+ */
+export const GRAPH_EDGE_STATES = ["discover", "skip"] as const;
+
+/** Состояние проверки ребра библиотечного события DFS. */
+export type GraphEdgeState = (typeof GRAPH_EDGE_STATES)[number];
+
+/** Одна вершина графа в снимке: идентификатор 0..n-1 и позиция на единичной окружности. */
+export interface GraphVertexData {
+  id: number;
+  x: number;
+  y: number;
+}
+
+/** Одно ребро графа в снимке: пара вершин в направлении ввода. */
+export interface GraphEdgeData {
+  from: number;
+  to: number;
+}
+
+/** Уже посещённая вершина графа с её номером в порядке обхода (с 1). */
+export interface GraphVisit {
+  vertex: number;
+  position: number;
+}
+
+/** Проверяемое ребро шага DFS: движение from→to и его исход. */
+export interface GraphEdgeCheck {
+  from: number;
+  to: number;
+  state: GraphEdgeState;
+}
+
+/**
+ * Снимок графа — `Data` кадра kind="graph" (зеркало render.GraphSnapshot).
+ * Самодостаточен (ADR-0002): вся топология (вершины 0..n-1, рёбра в
+ * направлении ввода, флаг directed) и оба представления (список и матрица
+ * смежности) копируются в каждый кадр; позиции вершин детерминированы —
+ * круговая раскладка на единичной окружности (вершина 0 наверху, по часовой
+ * стрелке). Преподаваемое состояние: активная вершина (-1 — стартовый кадр),
+ * путь рекурсии от старта, посещённые вершины с порядком и проверяемое
+ * ребро (null — шаг без проверки ребра).
+ */
+export interface GraphSnapshot {
+  /** Режим маршрута: "dfs" (bfs/cycles — расширения следующих тикетов). */
+  mode: string;
+  /** Ориентированный ли граф. */
+  directed: boolean;
+  /** Стартовая вершина. */
+  start: number;
+  /** Все вершины с круговой раскладкой (пустой граф — []). */
+  vertices: GraphVertexData[];
+  /** Рёбра в направлении ввода (без рёбер — []). */
+  edges: GraphEdgeData[];
+  /** Список смежности: соседи по возрастанию номеров; длина — число вершин. */
+  adjacencyList: number[][];
+  /** Матрица смежности V×V из нулей и единиц. */
+  matrix: number[][];
+  /** Активная вершина шага; -1 — стартовый кадр. */
+  active: number;
+  /** Текущий путь рекурсии от старта ([] — пути нет). */
+  path: number[];
+  /** Посещённые вершины с порядковыми номерами, с 1. */
+  visited: GraphVisit[];
+  /** Ребро шага; null — шаг без проверки ребра. */
+  edgeCheck: GraphEdgeCheck | null;
+  /** Имя шага ("вход в 0", "ребро 0→1"); пусто — стартовый кадр. */
+  operation: string;
+}
+
 /** Кадр визуализации. Самодостаточен (ADR-0002). */
 export interface Frame {
   /** Порядковый номер шага, начиная с 1. */
@@ -360,5 +436,6 @@ export interface Frame {
     | SortSnapshot
     | TreeSnapshot
     | TrieSnapshot
+    | GraphSnapshot
     | { readonly [key: string]: unknown };
 }

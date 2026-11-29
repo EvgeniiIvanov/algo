@@ -25,6 +25,7 @@
             <option value="tree-traversal">Обход бинарного дерева</option>
             <option value="bst">Бинарное дерево поиска (BST)</option>
             <option value="trie">Префиксное дерево (Trie)</option>
+            <option value="graph">Граф: рекурсивный DFS</option>
             <option value="bubble-sort">Сортировка пузырьком</option>
             <option value="selection-sort">Сортировка выбором</option>
             <option value="insertion-sort">Сортировка вставками</option>
@@ -151,6 +152,37 @@ prefix пер
 delete кот
 delete ком
 insert кот</textarea>
+          </label>
+        </div>
+        <div id="graph-inputs" class="inputs" hidden>
+          <label>
+            Число вершин (0..20)
+            <input id="graph-vertices" type="text" value="5" />
+          </label>
+          <label>
+            Рёбра (пары «u v» по одной на строку; пусто — граф без рёбер)
+            <textarea id="graph-edges" rows="6">0 1
+0 2
+1 3
+2 3
+3 4</textarea>
+          </label>
+          <label>
+            Ориентированный граф?
+            <select id="graph-directed">
+              <option value="false">Нет (неориентированный)</option>
+              <option value="true">Да (ориентированный)</option>
+            </select>
+          </label>
+          <label>
+            Режим
+            <select id="graph-mode">
+              <option value="dfs">DFS (в глубину)</option>
+            </select>
+          </label>
+          <label>
+            Стартовая вершина
+            <input id="graph-start" type="text" value="0" />
           </label>
         </div>
         <button id="run" type="button">Запустить</button>
