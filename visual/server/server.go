@@ -27,6 +27,7 @@ func NewMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/run/tree-traversal", handleTreeTraversal)
 	mux.HandleFunc("GET /api/run/bst", handleBST)
 	mux.HandleFunc("GET /api/run/trie", handleTrie)
+	mux.HandleFunc("GET /api/run/graph", handleGraph)
 	mux.HandleFunc("GET /api/run/bubble-sort", handleSort(render.BubbleRun))
 	mux.HandleFunc("GET /api/run/selection-sort", handleSort(render.SelectionRun))
 	mux.HandleFunc("GET /api/run/insertion-sort", handleSort(render.InsertionRun))

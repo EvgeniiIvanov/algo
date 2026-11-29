@@ -158,7 +158,9 @@ describe("renderFrame kind=structure", () => {
   });
 
   it("неизвестный kind не рисуется и не трогает DOM", () => {
-    const f = { step: 1, kind: "graph", explanation: "x", data: {} } as unknown as Frame;
+    // kind="graph" — реальный кадр визуализации (маршрут /api/run/graph);
+    // заведомо нереализованный kind берём здесь.
+    const f = { step: 1, kind: "hologram", explanation: "x", data: {} } as unknown as Frame;
     const { ok, containerEl } = renderToDOM(f);
 
     expect(ok).toBe(false);

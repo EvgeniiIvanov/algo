@@ -8,21 +8,27 @@
 // (корзины с цепочками записей), kind="sort" (маршруты сортировок —
 // bubble sort и далее), kind="tree" (бинарное дерево: обходы
 // in-/pre-/post-order и по уровням level-order, а также кадры сценария
-// BST — маркер order="bst" при пустых visited/queue) и kind="trie"
+// BST — маркер order="bst" при пустых visited/queue), kind="trie"
 // (префиксное дерево: произвольное ветвление, отметки конца слова,
-// активный путь). Новые kind'ы — новая ветка без правок существующих.
+// активный путь) и kind="graph" (граф на круговой раскладке: рёбра,
+// оба представления, путь рекурсии и посещённые вершины DFS).
+// Новые kind'ы — новая ветка без правок существующих.
 
 import {
   KIND_ARRAY,
+  KIND_GRAPH,
   KIND_HASH_TABLE,
   KIND_SORT,
   KIND_STRUCTURE,
   KIND_TREE,
   KIND_TRIE,
+  GRAPH_EDGE_STATES,
   TRIE_EDGE_STATES,
   TRIE_RESULT_VALUES,
   type ArraySnapshot,
   type Frame,
+  type GraphEdgeCheck,
+  type GraphSnapshot,
   type HashEntry,
   type HashEntryHighlight,
   type HashEntryRemoval,
@@ -948,6 +954,561 @@ function trieRuneLabel(id: string): string {
 }
 
 /**
+ * Ветка kind="graph": снимок графа маршрута /api/run/graph (зеркало
+ * render.GraphSnapshot). Топология — вершины 0..n-1 с детерминированной
+ * круговой раскладкой (координаты на единичной окружности несёт сам кадр),
+ * рёбра в направлении ввода, флаг directed; оба представления — список
+ * и матрица смежности — обязаны присутствовать и согласовываться по
+ * размеру с числом вершин. Преподаваемое состояние: активная вершина
+ * (-1 — стартовый кадр), путь рекурсии, посещённые вершины с порядком
+ * и проверяемое ребро (edgeCheck, состояние из закрытого множества).
+ */
+
+/** Внутренний помощник: бросает, если снимок не похож на снимок графа. */
+function asGraphSnapshot(data: unknown): GraphSnapshot {
+  if (data === null || typeof data !== "object") {
+    throw new Error("снимок не объект");
+  }
+  const obj = data as Record<string, unknown>;
+  if (typeof obj.mode !== "string" || obj.mode === "") {
+    throw new Error("снимок графа: поле mode должно быть непустой строкой режима");
+  }
+  if (typeof obj.directed !== "boolean") {
+    throw new Error("снимок графа: поле directed должно быть булевым");
+  }
+  if (!Array.isArray(obj.vertices)) {
+    throw new Error("снимок графа: поле vertices должно быть массивом");
+  }
+  const ids = new Set<number>();
+  for (const v of obj.vertices) {
+    if (v === null || typeof v !== "object") {
+      throw new Error("снимок графа: каждая вершина — объект {id, x, y}");
+    }
+    const vertex = v as Record<string, unknown>;
+    if (typeof vertex.id !== "number" || !Number.isInteger(vertex.id) || (vertex.id as number) < 0) {
+      throw new Error("снимок графа: поле id вершины должно быть неотрицательным целым");
+    }
+    if (ids.has(vertex.id as number)) {
+      throw new Error("снимок графа: идентификаторы вершин должны быть уникальными");
+    }
+    ids.add(vertex.id as number);
+    for (const field of ["x", "y"] as const) {
+      if (typeof vertex[field] !== "number" || !Number.isFinite(vertex[field] as number)) {
+        throw new Error(`снимок графа: поле ${field} вершины должно быть конечным числом`);
+      }
+    }
+  }
+  // Вершины — 0..n-1: по ним индексируются список смежности и матрица.
+  if (obj.vertices.length > 0) {
+    for (let i = 0; i < obj.vertices.length; i++) {
+      if (!ids.has(i)) {
+        throw new Error("снимок графа: вершины должны быть пронумерованы подряд 0..n-1");
+      }
+    }
+  }
+  if (
+    typeof obj.start !== "number" ||
+    !Number.isInteger(obj.start) ||
+    // -1 — кадр режима cycles на пустом графе: стартовой вершины не
+    // существует, обходу не с чего начаться (dfs/bfs на пустом графе
+    // сервер отклоняет, поэтому -1 допустим только при vertices = []).
+    !(obj.start === -1 ? obj.vertices.length === 0 : ids.has(obj.start as number))
+  ) {
+    throw new Error(
+      "снимок графа: поле start должно быть идентификатором вершины (-1 — кадр cycles на пустом графе)",
+    );
+  }
+  if (!Array.isArray(obj.edges)) {
+    throw new Error("снимок графа: поле edges должно быть массивом");
+  }
+  for (const e of obj.edges) {
+    if (e === null || typeof e !== "object") {
+      throw new Error("снимок графа: каждое ребро — объект {from, to}");
+    }
+    const edge = e as Record<string, unknown>;
+    for (const field of ["from", "to"] as const) {
+      if (typeof edge[field] !== "number" || !Number.isInteger(edge[field]) || !ids.has(edge[field] as number)) {
+        throw new Error(`снимок графа: поле ${field} ребра должно быть идентификатором вершины`);
+      }
+    }
+  }
+  if (!Array.isArray(obj.adjacencyList) || obj.adjacencyList.length !== obj.vertices.length) {
+    throw new Error(
+      "снимок графа: поле adjacencyList должно быть массивом длины числа вершин — по списку на каждую вершину",
+    );
+  }
+  for (const nbrs of obj.adjacencyList) {
+    if (!Array.isArray(nbrs)) {
+      throw new Error("снимок графа: список соседей вершины должен быть массивом");
+    }
+    let prev = -1;
+    for (const nb of nbrs) {
+      if (typeof nb !== "number" || !Number.isInteger(nb) || !ids.has(nb)) {
+        throw new Error("снимок графа: сосед должен быть идентификатором вершины");
+      }
+      if ((nb as number) <= prev) {
+        throw new Error("снимок графа: соседи в списке смежности должны идти по возрастанию номеров");
+      }
+      prev = nb as number;
+    }
+  }
+  if (!Array.isArray(obj.matrix) || obj.matrix.length !== obj.vertices.length) {
+    throw new Error(
+      "снимок графа: поле matrix должно быть квадратной матрицей длины числа вершин",
+    );
+  }
+  for (const row of obj.matrix) {
+    if (!Array.isArray(row) || row.length !== obj.matrix.length) {
+      throw new Error("снимок графа: матрица смежности должна быть квадратной");
+    }
+    for (const cell of row) {
+      if (cell !== 0 && cell !== 1) {
+        throw new Error("снимок графа: ячейка матрицы смежности должна быть 0 или 1");
+      }
+    }
+  }
+  if (typeof obj.active !== "number" || !Number.isInteger(obj.active)) {
+    throw new Error("снимок графа: поле active должно быть целым числом (-1 — стартовый кадр)");
+  }
+  if ((obj.active as number) !== -1 && !ids.has(obj.active as number)) {
+    throw new Error("снимок графа: поле active должно быть идентификатором вершины или -1");
+  }
+  if (!Array.isArray(obj.path)) {
+    throw new Error("снимок графа: поле path должно быть массивом");
+  }
+  for (const v of obj.path) {
+    if (typeof v !== "number" || !Number.isInteger(v) || !ids.has(v)) {
+      throw new Error("снимок графа: путь рекурсии состоит из идентификаторов вершин");
+    }
+  }
+  if (!Array.isArray(obj.visited)) {
+    throw new Error("снимок графа: поле visited должно быть массивом");
+  }
+  const seenVisits = new Set<number>();
+  for (const v of obj.visited) {
+    if (v === null || typeof v !== "object") {
+      throw new Error("снимок графа: посещение должно быть объектом {vertex, position}");
+    }
+    const visit = v as Record<string, unknown>;
+    if (typeof visit.vertex !== "number" || !Number.isInteger(visit.vertex) || !ids.has(visit.vertex)) {
+      throw new Error("снимок графа: поле vertex посещения должно быть идентификатором вершины");
+    }
+    if (seenVisits.has(visit.vertex as number)) {
+      throw new Error("снимок графа: вершина посещается не более одного раза");
+    }
+    seenVisits.add(visit.vertex as number);
+    if (typeof visit.position !== "number" || !Number.isInteger(visit.position) || (visit.position as number) < 1) {
+      throw new Error("снимок графа: поле position посещения должно быть положительным целым");
+    }
+  }
+  // edgeCheck: null или объект {from, to, state} из закрытого множества.
+  if (obj.edgeCheck !== null) {
+    if (typeof obj.edgeCheck !== "object") {
+      throw new Error("снимок графа: поле edgeCheck должно быть null или объектом {from, to, state}");
+    }
+    const check = obj.edgeCheck as Record<string, unknown>;
+    for (const field of ["from", "to"] as const) {
+      if (typeof check[field] !== "number" || !Number.isInteger(check[field]) || !ids.has(check[field] as number)) {
+        throw new Error(`снимок графа: поле ${field} edgeCheck должно быть идентификатором вершины`);
+      }
+    }
+    if (
+      typeof check.state !== "string" ||
+      !(GRAPH_EDGE_STATES as readonly string[]).includes(check.state)
+    ) {
+      // Значения допустимых состояний — из централизованного множества
+      // (types.ts), чтобы сообщение не разошлось с валидацией.
+      throw new Error(
+        `снимок графа: поле edgeCheck.state — одно из ${GRAPH_EDGE_STATES.join(", ")}`,
+      );
+    }
+  }
+  if (typeof obj.operation !== "string") {
+    throw new Error("снимок графа: поле operation должно быть строкой");
+  }
+  if (typeof obj.result !== "string") {
+    throw new Error(
+      "снимок графа: поле result должно быть строкой (пустой — у шага нет итога)",
+    );
+  }
+  return obj as unknown as GraphSnapshot;
+}
+
+/** Является ли кадр снимком графа с допустимыми полями. */
+export function isGraphFrame(frame: Frame): boolean {
+  if (frame.kind !== KIND_GRAPH) return false;
+  try {
+    asGraphSnapshot(frame.data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ветка kind="graph": рисует полную топологию на круговой раскладке —
+ * SVG-рёбра между позициями вершин (общие координаты в полях раскладки
+ * внутри viewBox 0..100, ячейки вершин поверх; петля — явная дуга снаружи
+ * вершины; у directed ребро обрезается у ячейки цели, чтобы стрелка не
+ * пряталась под ней), ячейки вершин поверх; активная вершина — класс
+ * active, вершины пути рекурсии — on-path, посещённые — visited с номером
+ * позиции. Проверяемое ребро подсвечивается состоянием из edgeCheck.
+ * Рядом — оба представления: список и матрица смежности. Кадр
+ * самодостаточен — рисуется заново целиком на каждом кадре.
+ */
+function renderGraph(snap: GraphSnapshot, containerEl: HTMLElement): void {
+  const wrap = document.createElement("div");
+  wrap.className = "graph";
+
+  const caption = document.createElement("div");
+  caption.className = "operation";
+  caption.textContent =
+    snap.operation === "" ? "Исходное состояние" : `Шаг: ${snap.operation}`;
+  wrap.appendChild(caption);
+
+  const mode = document.createElement("div");
+  mode.className = "graph-mode";
+  // Старт показывается, только если он существует: в кадре cycles на пустом
+  // графе снимок несёт start = -1 (стартовой вершины нет — сканировать
+  // нечего), и «старт: -1» вводил бы в заблуждение.
+  const startNote = snap.start >= 0 ? ` · старт: ${snap.start}` : "";
+  mode.textContent = `Режим: ${snap.mode} · граф ${snap.directed ? "ориентированный" : "неориентированный"}${startNote}`;
+  wrap.appendChild(mode);
+
+  // Итог Run (режим cycles: «циклов нет»): строка результата, когда шаг
+  // его несёт; сырой итог остаётся в data-result для тестов и клиентов.
+  if (snap.result !== "") {
+    const result = document.createElement("div");
+    result.className = "graph-result";
+    result.textContent = `Результат: ${snap.result}`;
+    result.dataset.result = snap.result;
+    wrap.appendChild(result);
+  }
+
+  if (snap.edgeCheck !== null) {
+    const edge = document.createElement("div");
+    edge.className = "graph-edge-check";
+    edge.textContent = `Проверка ребра: ${snap.edgeCheck.from}→${snap.edgeCheck.to} — ${GRAPH_EDGE_STATE_LABELS[snap.edgeCheck.state]}`;
+    wrap.appendChild(edge);
+  }
+
+  wrap.appendChild(graphCanvas(snap));
+
+  const representations = document.createElement("div");
+  representations.className = "graph-representations";
+  representations.appendChild(graphAdjacencyList(snap));
+  representations.appendChild(graphMatrix(snap));
+  wrap.appendChild(representations);
+
+  containerEl.replaceChildren(wrap);
+}
+
+/** Человекочитаемая подпись состояния проверки ребра. */
+const GRAPH_EDGE_STATE_LABELS: Record<GraphEdgeCheck["state"], string> = {
+  discover: "вершина не посещена — углубляемся",
+  skip: "вершина уже посещена — пропускаем",
+};
+
+/**
+ * Холст графа: SVG-рёбра и ячейки вершин на круговой раскладке.
+ * Рёбра и вершины живут в одной системе координат: вершина (x, y)
+ * единичной окружности попадает в одну и ту же точку graphPt и в SVG
+ * (viewBox 0..100), и в ячейке-вершине (проценты того же холста) —
+ * координаты рёбер совпадают с центрами ячеек. Холст квадратный
+ * (aspect-ratio в CSS), поэтому масштаб SVG равномерный; толщина обводки
+ * держится в экранных пикселях через non-scaling-stroke (viewBox
+ * масштабируется на холст — без этого обводка растягивается вместе с ним).
+ */
+const GRAPH_SVG_NS = "http://www.w3.org/2000/svg";
+
+/**
+ * Поля круговой раскладки в единицах viewBox: единичная окружность
+ * вписывается в квадрат 16..84, а не в границу холста 0..100. Наружу от
+ * вершины петля выходит на offset+radius (15 единиц), ячейка — на свою
+ * полудиагональ (≈4.5): поля 16 оставляют петле запас в 1 единицу до края
+ * viewBox и не дают ячейкам вершин обрезаться краем холста на карточных
+ * вершинах (вершина 0 — точно наверху окружности, раньше петля на ней была
+ * целиком за пределами viewBox).
+ */
+const GRAPH_LAYOUT_MARGIN = 16;
+
+/**
+ * Полусторона ячейки вершины в единицах viewBox: ячейка — квадрат 6.4%
+ * холста со скруглёнными углами (style.css .graph-node), а единицы viewBox
+ * растягиваются на квадратный холст — полусторона постоянна при любой
+ * ширине. Квадрат, а не круг: граница ячейки вдоль направления ребра
+ * зависит от угла (по диагонали — до полудиагонали half·√2), поэтому
+ * обрезка directed-рёбер считается покоординатно от полустороны, а не по
+ * радиусу окружности. Размер подобран под плотный граф на максимуме
+ * (20 вершин): хорда соседних вершин ≈10.6 единицы, и даже с учётом
+ * подсветки active (×1.1) ячейки не перекрываются — между ними остаётся
+ * зазор ≈0.8–1.6 единицы, рёбра не тонут целиком.
+ */
+const GRAPH_NODE_HALF_SIDE = 3.2;
+
+/**
+ * Коэффициент подсветки активной вершины: renderer пишет его в inline
+ * transform ячейки (graphNodeScale — активная 1.1 старше посещённой
+ * 1.05). Ячейка активной вершины крупнее: обрезка directed-ребра у её
+ * границы учитывает масштаб, иначе остриё прячется под разросшейся
+ * ячейкой.
+ */
+const GRAPH_NODE_ACTIVE_SCALE = 1.1;
+
+/**
+ * Коэффициент подсветки посещённой вершины: renderer пишет его в inline
+ * transform ячейки (graphNodeScale). Посещённая вершина крупнее базовой
+ * ячейки: обрезка directed-ребра у её границы учитывает масштаб, иначе
+ * остриё прячется под разросшейся ячейкой. Масштаб активной вершины (1.1)
+ * старше посещённого (1.05).
+ */
+const GRAPH_NODE_VISITED_SCALE = 1.05;
+
+/**
+ * Масштаб ячейки вершины по состоянию кадра: активная — 1.1 (старше
+ * посещённой), посещённая — 1.05, прочие — 1. Один источник масштаба для
+ * двух потребителей: inline transform ячейки (часть публичного DOM-вывода
+ * renderer — inline сильнее любого правила style.css, в том числе generic
+ * .cell.visited со своим scale(1.05), поэтому центр ячейки не зависит от
+ * каскада) и обрезки directed-рёбер у границы ячейки цели.
+ */
+function graphNodeScale(snap: GraphSnapshot, id: number): number {
+  if (snap.active === id) return GRAPH_NODE_ACTIVE_SCALE;
+  if (snap.visited.some((item) => item.vertex === id)) return GRAPH_NODE_VISITED_SCALE;
+  return 1;
+}
+
+/** Единичная окружность снимка → общие координаты SVG/ячеек (в полях 16..84). */
+function graphPt(v: GraphVertexLike): [number, number] {
+  return [
+    GRAPH_LAYOUT_MARGIN + (v.x + 1) * (50 - GRAPH_LAYOUT_MARGIN),
+    GRAPH_LAYOUT_MARGIN + (v.y + 1) * (50 - GRAPH_LAYOUT_MARGIN),
+  ];
+}
+
+/** Позиции вершин и рёбер снимка для построения холста. */
+interface GraphVertexLike {
+  x: number;
+  y: number;
+}
+
+/**
+ * Петля (self-loop): явная дуга-«пузырь» снаружи вершины — линия от
+ * вершины к себе нулевой длины и невидима. Центр петли смещён от центра
+ * холста наружу (вершина на единичной окружности — направление наружу
+ * это (x, y)), края дуги смотрят в сторону вершины, разрыв между ними —
+ * «крепление» петли к вершине.
+ */
+function graphSelfLoopPath(v: GraphVertexLike): string {
+  const [px, py] = graphPt(v);
+  const radius = 5;
+  const offset = 10; // полусторона ячейки вершины (~3.2) + запас
+  const cx = px + v.x * offset;
+  const cy = py + v.y * offset;
+  // Направление от центра петли к вершине; края дуги — по обе стороны
+  // от него, длинная часть дуги уходит наружу.
+  const inward = Math.atan2(-v.y, -v.x);
+  const gap = 1.9;
+  const sx = cx + radius * Math.cos(inward + gap);
+  const sy = cy + radius * Math.sin(inward + gap);
+  const ex = cx + radius * Math.cos(inward - gap);
+  const ey = cy + radius * Math.sin(inward - gap);
+  // Малая дуга (large-arc=0) при sweep=1 — пузырь вокруг (cx, cy): он
+  // выступает наружу ровно на offset+radius от вершины и остаётся в полях
+  // раскладки. Флаг large-arc=1 выбирал бы центр по другую сторону хорды —
+  // дуга раздувалась бы глубже полей и обрезалась краем viewBox.
+  return `M ${sx} ${sy} A ${radius} ${radius} 0 0 1 ${ex} ${ey}`;
+}
+
+/** Холст графа: SVG-рёбра и ячейки вершин на круговой раскладке. */
+function graphCanvas(snap: GraphSnapshot): HTMLElement {
+  const canvas = document.createElement("div");
+  canvas.className = "graph-canvas";
+
+  const byId = new Map(snap.vertices.map((v) => [v.id, v]));
+  const svg = document.createElementNS(GRAPH_SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 100 100");
+  svg.setAttribute("class", "graph-edges");
+  if (snap.directed) {
+    // Стрелка направленного ребра: один маркер в defs на весь кадр.
+    // Размер — в пользовательских единицах (userSpaceOnUse): единицы
+    // viewBox растянуты на холст, экранный размер стрелки не зависит
+    // от толщины обводки и не растягивается вместе с ней. refX=10 —
+    // в конце линии стоит остриё (x=10 в marker viewBox): линия
+    // обрезается у границы ячейки цели, и стрелка лежит на линии
+    // снаружи непрозрачной ячейки, а не прячется под ней.
+    const defs = document.createElementNS(GRAPH_SVG_NS, "defs");
+    const marker = document.createElementNS(GRAPH_SVG_NS, "marker");
+    marker.setAttribute("id", "graph-arrow");
+    marker.setAttribute("viewBox", "0 0 10 10");
+    marker.setAttribute("refX", "10");
+    marker.setAttribute("refY", "5");
+    marker.setAttribute("markerUnits", "userSpaceOnUse");
+    marker.setAttribute("markerWidth", "4");
+    marker.setAttribute("markerHeight", "4");
+    marker.setAttribute("orient", "auto-start-reverse");
+    const path = document.createElementNS(GRAPH_SVG_NS, "path");
+    path.setAttribute("d", "M 0 0 L 10 5 L 0 10 z");
+    marker.appendChild(path);
+    defs.appendChild(marker);
+    svg.appendChild(defs);
+  }
+  for (const e of snap.edges) {
+    const from = byId.get(e.from) as GraphSnapshot["vertices"][number];
+    const to = byId.get(e.to) as GraphSnapshot["vertices"][number];
+    // Петля — явная дуга; обычное ребро — линия между центрами ячеек.
+    let shape: SVGElement;
+    if (e.from === e.to) {
+      shape = document.createElementNS(GRAPH_SVG_NS, "path");
+      shape.setAttribute("d", graphSelfLoopPath(from));
+    } else {
+      const line = document.createElementNS(GRAPH_SVG_NS, "line");
+      const [x1, y1] = graphPt(from);
+      const [tx, ty] = graphPt(to);
+      let x2 = tx;
+      let y2 = ty;
+      if (snap.directed) {
+        // Остриё marker-end стоит в конце линии: без обрезки линия шла бы
+        // center-to-center и стрелка целиком пряталась бы под непрозрачной
+        // ячейкой вершины. Directed-ребро заканчивается у границы ячейки
+        // цели — стрелка снаружи, остриё касается края. Undirected-линия
+        // идёт center-to-center: её концы под ячейками и есть присоединение
+        // ребра к вершине.
+        //
+        // Ячейка — скруглённый КВАДРАТ, а не круг: расстояние от её центра
+        // до границы вдоль направления ребра — полусторона, делённая на
+        // максимум координат единичного направления (по диагонали граница
+        // дальше — до полудиагонали). Постоянная радиальная обрезка на
+        // диагональных рёбах оставляла остриё внутри квадрата. Активная
+        // вершина рисуется с масштабом 1.1, посещённая — с 1.05: их ячейки
+        // разрастаются, обрезка учитывает масштаб.
+        const dx = tx - x1;
+        const dy = ty - y1;
+        const len = Math.hypot(dx, dy);
+        if (len > 0) {
+          const ux = dx / len;
+          const uy = dy / len;
+          // Полусторона — по масштабу состояния цели (graphNodeScale:
+          // активная 1.1 старше посещённой 1.05) — от той же ячейки,
+          // которую renderer рисует в inline transform.
+          const half = GRAPH_NODE_HALF_SIDE * graphNodeScale(snap, e.to);
+          const trim = Math.min(half / Math.max(Math.abs(ux), Math.abs(uy)), len / 2);
+          x2 = tx - ux * trim;
+          y2 = ty - uy * trim;
+        }
+      }
+      line.setAttribute("x1", String(x1));
+      line.setAttribute("y1", String(y1));
+      line.setAttribute("x2", String(x2));
+      line.setAttribute("y2", String(y2));
+      shape = line;
+    }
+    shape.setAttribute("class", "graph-edge");
+    // Экранная толщина обводки: stroke-width в CSS — экранные пиксели,
+    // масштаб viewBox на толщину не влияет.
+    shape.setAttribute("vector-effect", "non-scaling-stroke");
+    shape.dataset.edge = `${e.from}-${e.to}`;
+    if (
+      snap.edgeCheck !== null &&
+      // Undirected-ребро ввода — то же ребро, что и обратная запись списка
+      // смежности: подсвечиваем по паре вершин без учёта направления.
+      ((snap.edgeCheck.from === e.from && snap.edgeCheck.to === e.to) ||
+        (!snap.directed && snap.edgeCheck.from === e.to && snap.edgeCheck.to === e.from))
+    ) {
+      shape.classList.add("active");
+      shape.dataset.state = snap.edgeCheck.state;
+    }
+    if (snap.directed) {
+      shape.setAttribute("marker-end", "url(#graph-arrow)");
+    }
+    svg.appendChild(shape);
+  }
+  canvas.appendChild(svg);
+
+  const onPath = new Set(snap.path);
+  for (const v of snap.vertices) {
+    const cell = document.createElement("div");
+    cell.className = "cell graph-node";
+    cell.dataset.id = String(v.id);
+    cell.textContent = String(v.id);
+    // Единичная окружность кадра → проценты холста: тот же transform,
+    // что у координат рёбер — ячейка стоит ровно на конце своего ребра.
+    const [left, top] = graphPt(v);
+    cell.style.left = `${left}%`;
+    cell.style.top = `${top}%`;
+    // Центрирование и масштаб состояния — inline transform, часть
+    // публичного DOM-вывода renderer (graphNodeScale: активная 1.1
+    // старше посещённой 1.05, прочие ×1): inline сильнее любого правила
+    // style.css — центр ячейки не зависит от каскада.
+    cell.style.transform = `translate(-50%, -50%) scale(${graphNodeScale(snap, v.id)})`;
+    if (snap.active === v.id) cell.classList.add("active");
+    if (onPath.has(v.id)) cell.classList.add("on-path");
+    const visit = snap.visited.find((item) => item.vertex === v.id);
+    if (visit !== undefined) {
+      cell.classList.add("visited");
+      cell.dataset.visitedPosition = String(visit.position);
+    }
+    canvas.appendChild(cell);
+  }
+  return canvas;
+}
+
+/** Список смежности: по строке на вершину, соседи по возрастанию. */
+function graphAdjacencyList(snap: GraphSnapshot): HTMLElement {
+  const block = document.createElement("div");
+  block.className = "graph-adjacency";
+
+  const label = document.createElement("div");
+  label.className = "graph-representation-label";
+  label.textContent = "Список смежности:";
+  block.appendChild(label);
+
+  snap.adjacencyList.forEach((nbrs, v) => {
+    const row = document.createElement("div");
+    row.className = "graph-adj-row";
+    row.dataset.vertex = String(v);
+    const vertex = document.createElement("span");
+    vertex.className = "graph-adj-vertex";
+    vertex.textContent = `${v}:`;
+    row.appendChild(vertex);
+    for (const u of nbrs) {
+      const nb = document.createElement("span");
+      nb.className = "graph-adj-neighbor";
+      nb.dataset.vertex = String(u);
+      nb.textContent = String(u);
+      row.appendChild(nb);
+    }
+    block.appendChild(row);
+  });
+  return block;
+}
+
+/** Матрица смежности: V×V ячеек из нулей и единиц. */
+function graphMatrix(snap: GraphSnapshot): HTMLElement {
+  const block = document.createElement("div");
+  block.className = "graph-matrix";
+
+  const label = document.createElement("div");
+  label.className = "graph-representation-label";
+  label.textContent = "Матрица смежности:";
+  block.appendChild(label);
+
+  snap.matrix.forEach((row, u) => {
+    const rowEl = document.createElement("div");
+    rowEl.className = "graph-matrix-row";
+    rowEl.dataset.vertex = String(u);
+    for (const cell of row) {
+      const cellEl = document.createElement("span");
+      cellEl.className = "graph-matrix-cell";
+      cellEl.textContent = String(cell);
+      rowEl.appendChild(cellEl);
+    }
+    block.appendChild(rowEl);
+  });
+  return block;
+}
+
+/**
  * Отрисовать кадр в DOM. Возвращает true, если кадр был отрисован;
  * false — если kind не поддерживается (тогда узлы остаются нетронутыми).
  */
@@ -966,6 +1527,12 @@ export function renderFrame(
     const snap = asTrieSnapshot(frame.data);
     explanationEl.textContent = frame.explanation;
     renderTrie(snap, arrayEl);
+    return true;
+  }
+  if (frame.kind === KIND_GRAPH) {
+    const snap = asGraphSnapshot(frame.data);
+    explanationEl.textContent = frame.explanation;
+    renderGraph(snap, arrayEl);
     return true;
   }
   if (frame.kind === KIND_STRUCTURE) {

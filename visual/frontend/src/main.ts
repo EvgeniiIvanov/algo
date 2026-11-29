@@ -8,6 +8,7 @@ import { createStream } from "./stream";
 import { renderFrame } from "./render";
 import {
   buildBSTRunURL,
+  buildGraphRunURL,
   buildHashTableRunURL,
   buildLinkedListRunURL,
   buildListRunURL,
@@ -35,6 +36,7 @@ import {
 } from "./scenario";
 import { parseTreeInput, parseTreeOrder } from "./tree";
 import { checkTrieNodeLimit, parseTrieScenario } from "./trie";
+import { parseGraphScenario } from "./graph";
 import type { Frame } from "./types";
 
 const ALGORITHMS = [
@@ -47,6 +49,7 @@ const ALGORITHMS = [
   "tree-traversal",
   "bst",
   "trie",
+  "graph",
   // Маршруты сортировок — канонический список из sse.ts.
   ...SORT_ALGORITHMS,
 ] as const;
@@ -77,6 +80,11 @@ function init(): void {
   const treeOrderEl = getElement<HTMLSelectElement>("tree-order");
   const bstScriptEl = getElement<HTMLTextAreaElement>("bst-script");
   const trieScriptEl = getElement<HTMLTextAreaElement>("trie-script");
+  const graphVerticesEl = getElement<HTMLInputElement>("graph-vertices");
+  const graphEdgesEl = getElement<HTMLTextAreaElement>("graph-edges");
+  const graphDirectedEl = getElement<HTMLSelectElement>("graph-directed");
+  const graphModeEl = getElement<HTMLSelectElement>("graph-mode");
+  const graphStartEl = getElement<HTMLInputElement>("graph-start");
   const binarySearchInputsEl = getElement<HTMLElement>("binary-search-inputs");
   const stackInputsEl = getElement<HTMLElement>("stack-inputs");
   const queueInputsEl = getElement<HTMLElement>("queue-inputs");
@@ -87,6 +95,7 @@ function init(): void {
   const treeInputsEl = getElement<HTMLElement>("tree-inputs");
   const bstInputsEl = getElement<HTMLElement>("bst-inputs");
   const trieInputsEl = getElement<HTMLElement>("trie-inputs");
+  const graphInputsEl = getElement<HTMLElement>("graph-inputs");
   const runEl = getElement<HTMLButtonElement>("run");
   const playerEl = getElement<HTMLElement>("player");
   const stepBackEl = getElement<HTMLButtonElement>("step-back");
@@ -111,6 +120,7 @@ function init(): void {
     treeInputsEl.hidden = algorithm !== "tree-traversal";
     bstInputsEl.hidden = algorithm !== "bst";
     trieInputsEl.hidden = algorithm !== "trie";
+    graphInputsEl.hidden = algorithm !== "graph";
   };
   algorithmEl.addEventListener("change", syncInputs);
   syncInputs();
@@ -180,6 +190,17 @@ function init(): void {
         const commands = parseTrieScenario(trieScriptEl.value);
         checkTrieNodeLimit(commands);
         url = buildTrieRunURL(trieScriptEl.value);
+      } else if (algorithm === "graph") {
+        // Вход проверяем до Run зеркально с сервером: поля, диапазоны и
+        // лимиты; на сервер уходит разобранный и сериализованный сценарий.
+        const scenario = parseGraphScenario({
+          vertices: graphVerticesEl.value,
+          edges: graphEdgesEl.value,
+          directed: graphDirectedEl.value,
+          mode: graphModeEl.value,
+          start: graphStartEl.value,
+        });
+        url = buildGraphRunURL(scenario);
       } else if (isSortAlgorithm(algorithm)) {
         const values = parseSortValues(sortValuesEl.value);
         url = buildSortRunURL(algorithm, values);
