@@ -37,12 +37,14 @@ function canvasPt(c: number): number {
  * единицы viewBox). */
 const GRAPH_NODE_HALF_SIDE = 3.2;
 
-/** Масштаб подсветки активной вершины — зеркало style.css
- * (.graph-node.active scale(1.1)) и render.ts (GRAPH_NODE_ACTIVE_SCALE). */
+/** Масштаб подсветки активной вершины — зеркало render.ts
+ * (GRAPH_NODE_ACTIVE_SCALE): renderer пишет его в inline transform
+ * ячейки вершины. */
 const GRAPH_NODE_ACTIVE_SCALE = 1.1;
 
-/** Масштаб подсветки посещённой вершины — зеркало style.css
- * (.graph-node.visited scale(1.05)) и render.ts (GRAPH_NODE_VISITED_SCALE). */
+/** Масштаб подсветки посещённой вершины — зеркало render.ts
+ * (GRAPH_NODE_VISITED_SCALE): renderer пишет его в inline transform
+ * ячейки вершины. */
 const GRAPH_NODE_VISITED_SCALE = 1.05;
 
 /**
@@ -107,6 +109,12 @@ function arcBBox(d: string): [number, number, number, number] {
 /** Ячейка вершины по идентификатору. */
 function vertexCell(containerEl: HTMLElement, id: number): HTMLDivElement | null {
   return containerEl.querySelector<HTMLDivElement>(`.graph-node[data-id="${id}"]`);
+}
+
+/** Зеркало render.ts: inline transform ячейки вершины — часть публичного
+ * DOM-вывода renderer (центрирование + масштаб состояния). */
+function nodeTransform(scale: number): string {
+  return `translate(-50%, -50%) scale(${scale})`;
 }
 
 /** Стартовый кадр известного графа: 4 вершины, рёбра квадрата без одной
@@ -529,9 +537,9 @@ describe("renderFrame: шаги DFS", () => {
     checkArrow(visitedSnap, visitedDom.containerEl);
     // Вход в уже посещённую вершину: цель ребра 0→1 и активна, и
     // посещённа. Precedence: масштаб active (1.1) старше visited (1.05) —
-    // зеркало style.css .graph-node.visited.active: обрезка считает
-    // полусторону ×1.1, остриё стоит на границе активной ячейки — не под
-    // разросшейся ячейкой и не оторвано от неё.
+    // тот же graphNodeScale, что в inline transform ячейки: обрезка
+    // считает полусторону ×1.1, остриё стоит на границе активной ячейки —
+    // не под разросшейся ячейкой и не оторвано от неё.
     const bothSnap: GraphSnapshot = {
       ...startSnapshot({ directed: true }),
       active: 1,
@@ -549,14 +557,19 @@ describe("renderFrame: шаги DFS", () => {
   });
 
   it("посещённая вершина: ячейка стоит в координате вершины, рёбра сходятся в её якорь (regression)", () => {
-    // Центрирование посещённой вершины несёт каскад style.css (translate
-    // вместе с масштабом 1.05 — generic .cell.visited иначе перебивает
-    // центр .graph-node); jsdom каскад не считает, а файлы реализации
-    // ниже публичного шва тест не читает. Шов проверяет свою половину
-    // контракта: renderFrame ставит ячейку посещённой вершины в координату
-    // вершины снимка — ту же точку graphPt, где сходятся концы рёбер SVG.
-    // Уехавший центр виден на шве как отрыв: якорь ячейки не совпадает
-    // с координатой вершины либо конец ребра уходит мимо якоря.
+    // Центрирование и масштаб вершины — inline transform от renderer,
+    // часть публичного DOM-вывода renderFrame (translate(-50%, -50%) плюс
+    // масштаб состояния: active 1.1 старше visited 1.05). Inline сильнее
+    // каскада style.css, поэтому generic .cell.visited со своим
+    // scale(1.05) больше не может сместить центр ячейки; jsdom каскад
+    // не считает, а inline-стиль на шве наблюдается напрямую — файлы
+    // реализации ниже публичного шва тест не читает. Шов проверяет обе
+    // половины контракта: renderFrame ставит ячейку посещённой вершины
+    // в координату вершины снимка — ту же точку graphPt, где сходятся
+    // концы рёбер SVG, — и пишет сохраняющий центр transform. Уехавший
+    // центр виден на шве как неверный transform либо как отрыв: якорь
+    // ячейки не совпадает с координатой вершины, конец ребра уходит
+    // мимо якоря.
     const snap: GraphSnapshot = {
       ...startSnapshot(),
       active: 0,
@@ -567,6 +580,13 @@ describe("renderFrame: шаги DFS", () => {
         { vertex: 3, position: 3 },
       ],
     };
+    // Зеркало render.ts (graphNodeScale): активная 1.1 старше посещённой 1.05.
+    const scaleOf = (id: number) =>
+      snap.active === id
+        ? GRAPH_NODE_ACTIVE_SCALE
+        : snap.visited.some((item) => item.vertex === id)
+          ? GRAPH_NODE_VISITED_SCALE
+          : 1;
     const { containerEl } = renderToDOM(graphFrame(snap));
     for (const v of snap.vertices) {
       const cell = vertexCell(containerEl, v.id) as HTMLDivElement;
@@ -574,14 +594,15 @@ describe("renderFrame: шаги DFS", () => {
       // рендер не смещает якорь и не компенсирует сдвиг подгонкой рёбер.
       expect(parseFloat(cell.style.left)).toBe(canvasPt(v.x));
       expect(parseFloat(cell.style.top)).toBe(canvasPt(v.y));
-      // Центрирование и масштаб — каскаду style.css: inline-transform на
-      // ячейку не пишем (inline перебил бы масштаб .graph-node.visited.active,
-      // где active 1.1 старше visited 1.05).
-      expect(cell.style.transform).toBe("");
+      // Центрирование с масштабом состояния — в самом DOM-выводе:
+      // активная вершина 0 — ×1.1, посещённые 1 и 3 — ×1.05,
+      // непосещённая 2 — ×1, у всех сохранён translate-центр.
+      expect(cell.style.transform).toBe(nodeTransform(scaleOf(v.id)));
     }
     // Концы рёбер сходятся в якоря ячеек посещённых вершин (undirected-линия
-    // идёт center-to-center): ячейка и ребро делят одну точку — при верном
-    // каскаде посещённая вершина стоит ровно на своём ребре.
+    // идёт center-to-center): ячейка и ребро делят одну точку — при
+    // сохраняющем центр transform посещённая вершина стоит ровно на своём
+    // ребре.
     for (const e of snap.edges) {
       const line = containerEl.querySelector(`line.graph-edge[data-edge='${e.from}-${e.to}']`);
       const from = snap.vertices[e.from];
@@ -591,6 +612,47 @@ describe("renderFrame: шаги DFS", () => {
       expect(line?.getAttribute("x2")).toBe(String(canvasPt(to.x)));
       expect(line?.getAttribute("y2")).toBe(String(canvasPt(to.y)));
     }
+  });
+
+  it("масштаб состояния — в inline transform ячейки: активная старше посещённой (regression)", () => {
+    // Масштаб ячейки вершины выбирается по состоянию кадра и пишется
+    // rendererом в inline transform каждой ячейки — публичный DOM-вывод,
+    // наблюдаемый на шве без чтения style.css: inline сильнее любого
+    // правила каскада, поэтому регресс style.css (например, generic
+    // .cell.visited со своим scale(1.05)) не может ни сместить центр
+    // (translate в той же строке), ни подменить масштаб подсветки.
+    // Precedence: активная ×1.1 старше посещённой ×1.05, прочие ×1.
+    const both = renderToDOM(
+      graphFrame({
+        ...startSnapshot(),
+        active: 1,
+        path: [0, 1],
+        visited: [
+          { vertex: 0, position: 1 },
+          { vertex: 1, position: 2 },
+        ],
+      }),
+    );
+    // Непосещённая вершина: центр без увеличения.
+    expect(vertexCell(both.containerEl, 2)?.style.transform).toBe(nodeTransform(1));
+    // Посещённая и не активная: центр + ×1.05.
+    expect(vertexCell(both.containerEl, 0)?.style.transform).toBe(
+      nodeTransform(GRAPH_NODE_VISITED_SCALE),
+    );
+    // Активная и посещённая: ×1.1 старше ×1.05 — центр сохранён.
+    expect(vertexCell(both.containerEl, 1)?.style.transform).toBe(
+      nodeTransform(GRAPH_NODE_ACTIVE_SCALE),
+    );
+
+    // Только активная (посещения ещё нет): тот же масштаб ×1.1.
+    const activeOnly = renderToDOM(
+      graphFrame({ ...startSnapshot(), active: 2, path: [2] }),
+    );
+    expect(vertexCell(activeOnly.containerEl, 2)?.style.transform).toBe(
+      nodeTransform(GRAPH_NODE_ACTIVE_SCALE),
+    );
+    // Соседняя непосещённая — без увеличения.
+    expect(vertexCell(activeOnly.containerEl, 3)?.style.transform).toBe(nodeTransform(1));
   });
 
   it("перерисовывает снимок целиком: подсветки не переживают кадр", () => {

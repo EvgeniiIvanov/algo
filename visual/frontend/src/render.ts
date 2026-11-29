@@ -1247,21 +1247,36 @@ const GRAPH_LAYOUT_MARGIN = 16;
 const GRAPH_NODE_HALF_SIDE = 3.2;
 
 /**
- * Коэффициент подсветки активной вершины — зеркало style.css
- * (.graph-node.active scale(1.1)). Ячейка активной вершины крупнее:
- * обрезка directed-ребра у её границы учитывает масштаб, иначе остриё
- * прячется под разросшейся ячейкой.
+ * Коэффициент подсветки активной вершины: renderer пишет его в inline
+ * transform ячейки (graphNodeScale — активная 1.1 старше посещённой
+ * 1.05). Ячейка активной вершины крупнее: обрезка directed-ребра у её
+ * границы учитывает масштаб, иначе остриё прячется под разросшейся
+ * ячейкой.
  */
 const GRAPH_NODE_ACTIVE_SCALE = 1.1;
 
 /**
- * Коэффициент подсветки посещённой вершины — зеркало style.css
- * (.graph-node.visited scale(1.05)). Посещённая вершина крупнее базовой
+ * Коэффициент подсветки посещённой вершины: renderer пишет его в inline
+ * transform ячейки (graphNodeScale). Посещённая вершина крупнее базовой
  * ячейки: обрезка directed-ребра у её границы учитывает масштаб, иначе
  * остриё прячется под разросшейся ячейкой. Масштаб активной вершины (1.1)
- * старше — style.css .graph-node.visited.active.
+ * старше посещённого (1.05).
  */
 const GRAPH_NODE_VISITED_SCALE = 1.05;
+
+/**
+ * Масштаб ячейки вершины по состоянию кадра: активная — 1.1 (старше
+ * посещённой), посещённая — 1.05, прочие — 1. Один источник масштаба для
+ * двух потребителей: inline transform ячейки (часть публичного DOM-вывода
+ * renderer — inline сильнее любого правила style.css, в том числе generic
+ * .cell.visited со своим scale(1.05), поэтому центр ячейки не зависит от
+ * каскада) и обрезки directed-рёбер у границы ячейки цели.
+ */
+function graphNodeScale(snap: GraphSnapshot, id: number): number {
+  if (snap.active === id) return GRAPH_NODE_ACTIVE_SCALE;
+  if (snap.visited.some((item) => item.vertex === id)) return GRAPH_NODE_VISITED_SCALE;
+  return 1;
+}
 
 /** Единичная окружность снимка → общие координаты SVG/ячеек (в полях 16..84). */
 function graphPt(v: GraphVertexLike): [number, number] {
@@ -1373,12 +1388,10 @@ function graphCanvas(snap: GraphSnapshot): HTMLElement {
         if (len > 0) {
           const ux = dx / len;
           const uy = dy / len;
-          const toVisited = snap.visited.some((item) => item.vertex === e.to);
-          // Активная цель старше посещённой (зеркало style.css
-          // .graph-node.visited.active): полусторона обрезки — ×1.1 либо ×1.05.
-          const half =
-            GRAPH_NODE_HALF_SIDE *
-            (snap.active === e.to ? GRAPH_NODE_ACTIVE_SCALE : toVisited ? GRAPH_NODE_VISITED_SCALE : 1);
+          // Полусторона — по масштабу состояния цели (graphNodeScale:
+          // активная 1.1 старше посещённой 1.05) — от той же ячейки,
+          // которую renderer рисует в inline transform.
+          const half = GRAPH_NODE_HALF_SIDE * graphNodeScale(snap, e.to);
           const trim = Math.min(half / Math.max(Math.abs(ux), Math.abs(uy)), len / 2);
           x2 = tx - ux * trim;
           y2 = ty - uy * trim;
@@ -1423,6 +1436,11 @@ function graphCanvas(snap: GraphSnapshot): HTMLElement {
     const [left, top] = graphPt(v);
     cell.style.left = `${left}%`;
     cell.style.top = `${top}%`;
+    // Центрирование и масштаб состояния — inline transform, часть
+    // публичного DOM-вывода renderer (graphNodeScale: активная 1.1
+    // старше посещённой 1.05, прочие ×1): inline сильнее любого правила
+    // style.css — центр ячейки не зависит от каскада.
+    cell.style.transform = `translate(-50%, -50%) scale(${graphNodeScale(snap, v.id)})`;
     if (snap.active === v.id) cell.classList.add("active");
     if (onPath.has(v.id)) cell.classList.add("on-path");
     const visit = snap.visited.find((item) => item.vertex === v.id);
