@@ -1006,8 +1006,17 @@ function asGraphSnapshot(data: unknown): GraphSnapshot {
       }
     }
   }
-  if (typeof obj.start !== "number" || !Number.isInteger(obj.start) || !ids.has(obj.start as number)) {
-    throw new Error("снимок графа: поле start должно быть идентификатором вершины");
+  if (
+    typeof obj.start !== "number" ||
+    !Number.isInteger(obj.start) ||
+    // -1 — кадр режима cycles на пустом графе: стартовой вершины не
+    // существует, обходу не с чего начаться (dfs/bfs на пустом графе
+    // сервер отклоняет, поэтому -1 допустим только при vertices = []).
+    !(obj.start === -1 ? obj.vertices.length === 0 : ids.has(obj.start as number))
+  ) {
+    throw new Error(
+      "снимок графа: поле start должно быть идентификатором вершины (-1 — кадр cycles на пустом графе)",
+    );
   }
   if (!Array.isArray(obj.edges)) {
     throw new Error("снимок графа: поле edges должно быть массивом");
@@ -1117,6 +1126,11 @@ function asGraphSnapshot(data: unknown): GraphSnapshot {
   if (typeof obj.operation !== "string") {
     throw new Error("снимок графа: поле operation должно быть строкой");
   }
+  if (typeof obj.result !== "string") {
+    throw new Error(
+      "снимок графа: поле result должно быть строкой (пустой — у шага нет итога)",
+    );
+  }
   return obj as unknown as GraphSnapshot;
 }
 
@@ -1133,8 +1147,9 @@ export function isGraphFrame(frame: Frame): boolean {
 
 /**
  * Ветка kind="graph": рисует полную топологию на круговой раскладке —
- * SVG-рёбра между позициями вершин (стрелки у directed), ячейки вершин
- * поверх; активная вершина — класс active, вершины пути рекурсии —
+ * SVG-рёбра между позициями вершин (общие координаты 0..100 с ячейками
+ * вершин; петля — явная дуга снаружи вершины; стрелки у directed), ячейки
+ * вершин поверх; активная вершина — класс active, вершины пути рекурсии —
  * on-path, посещённые — visited с номером позиции. Проверяемое ребро
  * подсвечивается состоянием из edgeCheck. Рядом — оба представления:
  * список и матрица смежности. Кадр самодостаточен — рисуется заново
@@ -1154,6 +1169,16 @@ function renderGraph(snap: GraphSnapshot, containerEl: HTMLElement): void {
   mode.className = "graph-mode";
   mode.textContent = `Режим: ${snap.mode} · граф ${snap.directed ? "ориентированный" : "неориентированный"} · старт: ${snap.start}`;
   wrap.appendChild(mode);
+
+  // Итог Run (режим cycles: «циклов нет»): строка результата, когда шаг
+  // его несёт; сырой итог остаётся в data-result для тестов и клиентов.
+  if (snap.result !== "") {
+    const result = document.createElement("div");
+    result.className = "graph-result";
+    result.textContent = `Результат: ${snap.result}`;
+    result.dataset.result = snap.result;
+    wrap.appendChild(result);
+  }
 
   if (snap.edgeCheck !== null) {
     const edge = document.createElement("div");
@@ -1179,27 +1204,78 @@ const GRAPH_EDGE_STATE_LABELS: Record<GraphEdgeCheck["state"], string> = {
   skip: "вершина уже посещена — пропускаем",
 };
 
+/**
+ * Холст графа: SVG-рёбра и ячейки вершин на круговой раскладке.
+ * Рёбра и вершины живут в одной системе координат: вершина (x, y)
+ * единичной окружности стоит в точке ((x+1)*50, (y+1)*50) и в SVG
+ * (viewBox 0..100), и в ячейке-вершине (проценты того же холста) —
+ * координаты рёбер совпадают с центрами ячеек. Холст квадратный
+ * (aspect-ratio в CSS), поэтому масштаб SVG равномерный; толщина обводки
+ * держится в экранных пикселях через non-scaling-stroke (viewBox
+ * масштабируется на холст — без этого обводка растягивается вместе с ним).
+ */
+const GRAPH_SVG_NS = "http://www.w3.org/2000/svg";
+
+/** Единичная окружность снимка → общие координаты SVG/ячеек (0..100). */
+function graphPt(v: GraphVertexLike): [number, number] {
+  return [(v.x + 1) * 50, (v.y + 1) * 50];
+}
+
+/** Позиции вершин и рёбер снимка для построения холста. */
+interface GraphVertexLike {
+  x: number;
+  y: number;
+}
+
+/**
+ * Петля (self-loop): явная дуга-«пузырь» снаружи вершины — линия от
+ * вершины к себе нулевой длины и невидима. Центр петли смещён от центра
+ * холста наружу (вершина на единичной окружности — направление наружу
+ * это (x, y)), края дуги смотрят в сторону вершины, разрыв между ними —
+ * «крепление» петли к вершине.
+ */
+function graphSelfLoopPath(v: GraphVertexLike): string {
+  const [px, py] = graphPt(v);
+  const radius = 5;
+  const offset = 10; // радиус ячейки вершины (~4.3) + запас
+  const cx = px + v.x * offset;
+  const cy = py + v.y * offset;
+  // Направление от центра петли к вершине; края дуги — по обе стороны
+  // от него, длинная часть дуги уходит наружу.
+  const inward = Math.atan2(-v.y, -v.x);
+  const gap = 1.9;
+  const sx = cx + radius * Math.cos(inward + gap);
+  const sy = cy + radius * Math.sin(inward + gap);
+  const ex = cx + radius * Math.cos(inward - gap);
+  const ey = cy + radius * Math.sin(inward - gap);
+  return `M ${sx} ${sy} A ${radius} ${radius} 0 1 1 ${ex} ${ey}`;
+}
+
 /** Холст графа: SVG-рёбра и ячейки вершин на круговой раскладке. */
 function graphCanvas(snap: GraphSnapshot): HTMLElement {
   const canvas = document.createElement("div");
   canvas.className = "graph-canvas";
 
   const byId = new Map(snap.vertices.map((v) => [v.id, v]));
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "-1.15 -1.15 2.3 2.3");
+  const svg = document.createElementNS(GRAPH_SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 100 100");
   svg.setAttribute("class", "graph-edges");
   if (snap.directed) {
     // Стрелка направленного ребра: один маркер в defs на весь кадр.
-    const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
-    const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
+    // Размер — в пользовательских единицах (userSpaceOnUse): единицы
+    // viewBox растянуты на холст, экранный размер стрелки не зависит
+    // от толщины обводки и не растягивается вместе с ней.
+    const defs = document.createElementNS(GRAPH_SVG_NS, "defs");
+    const marker = document.createElementNS(GRAPH_SVG_NS, "marker");
     marker.setAttribute("id", "graph-arrow");
     marker.setAttribute("viewBox", "0 0 10 10");
     marker.setAttribute("refX", "9");
     marker.setAttribute("refY", "5");
-    marker.setAttribute("markerWidth", "6");
-    marker.setAttribute("markerHeight", "6");
+    marker.setAttribute("markerUnits", "userSpaceOnUse");
+    marker.setAttribute("markerWidth", "4");
+    marker.setAttribute("markerHeight", "4");
     marker.setAttribute("orient", "auto-start-reverse");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    const path = document.createElementNS(GRAPH_SVG_NS, "path");
     path.setAttribute("d", "M 0 0 L 10 5 L 0 10 z");
     marker.appendChild(path);
     defs.appendChild(marker);
@@ -1208,13 +1284,26 @@ function graphCanvas(snap: GraphSnapshot): HTMLElement {
   for (const e of snap.edges) {
     const from = byId.get(e.from) as GraphSnapshot["vertices"][number];
     const to = byId.get(e.to) as GraphSnapshot["vertices"][number];
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    line.setAttribute("x1", String(from.x));
-    line.setAttribute("y1", String(from.y));
-    line.setAttribute("x2", String(to.x));
-    line.setAttribute("y2", String(to.y));
-    line.setAttribute("class", "graph-edge");
-    line.dataset.edge = `${e.from}-${e.to}`;
+    // Петля — явная дуга; обычное ребро — линия между центрами ячеек.
+    let shape: SVGElement;
+    if (e.from === e.to) {
+      shape = document.createElementNS(GRAPH_SVG_NS, "path");
+      shape.setAttribute("d", graphSelfLoopPath(from));
+    } else {
+      const line = document.createElementNS(GRAPH_SVG_NS, "line");
+      const [x1, y1] = graphPt(from);
+      const [x2, y2] = graphPt(to);
+      line.setAttribute("x1", String(x1));
+      line.setAttribute("y1", String(y1));
+      line.setAttribute("x2", String(x2));
+      line.setAttribute("y2", String(y2));
+      shape = line;
+    }
+    shape.setAttribute("class", "graph-edge");
+    // Экранная толщина обводки: stroke-width в CSS — экранные пиксели,
+    // масштаб viewBox на толщину не влияет.
+    shape.setAttribute("vector-effect", "non-scaling-stroke");
+    shape.dataset.edge = `${e.from}-${e.to}`;
     if (
       snap.edgeCheck !== null &&
       // Undirected-ребро ввода — то же ребро, что и обратная запись списка
@@ -1222,13 +1311,13 @@ function graphCanvas(snap: GraphSnapshot): HTMLElement {
       ((snap.edgeCheck.from === e.from && snap.edgeCheck.to === e.to) ||
         (!snap.directed && snap.edgeCheck.from === e.to && snap.edgeCheck.to === e.from))
     ) {
-      line.classList.add("active");
-      line.dataset.state = snap.edgeCheck.state;
+      shape.classList.add("active");
+      shape.dataset.state = snap.edgeCheck.state;
     }
     if (snap.directed) {
-      line.setAttribute("marker-end", "url(#graph-arrow)");
+      shape.setAttribute("marker-end", "url(#graph-arrow)");
     }
-    svg.appendChild(line);
+    svg.appendChild(shape);
   }
   canvas.appendChild(svg);
 
@@ -1238,9 +1327,11 @@ function graphCanvas(snap: GraphSnapshot): HTMLElement {
     cell.className = "cell graph-node";
     cell.dataset.id = String(v.id);
     cell.textContent = String(v.id);
-    // Единичная окружность кадра → проценты холста.
-    cell.style.left = `${((v.x + 1) / 2) * 100}%`;
-    cell.style.top = `${((v.y + 1) / 2) * 100}%`;
+    // Единичная окружность кадра → проценты холста: тот же transform,
+    // что у координат рёбер — ячейка стоит ровно на конце своего ребра.
+    const [left, top] = graphPt(v);
+    cell.style.left = `${left}%`;
+    cell.style.top = `${top}%`;
     if (snap.active === v.id) cell.classList.add("active");
     if (onPath.has(v.id)) cell.classList.add("on-path");
     const visit = snap.visited.find((item) => item.vertex === v.id);

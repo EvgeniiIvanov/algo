@@ -59,6 +59,28 @@ function startSnapshot(overrides: Partial<GraphSnapshot> = {}): GraphSnapshot {
     visited: [],
     edgeCheck: null,
     operation: "",
+    result: "",
+    ...overrides,
+  };
+}
+
+/** Кадр cycles на пустом графе (зеркало render.GraphCyclesEmptyRun):
+ * старта нет (-1), топология честно пуста, итог — «циклов нет». */
+function cyclesEmptySnapshot(overrides: Partial<GraphSnapshot> = {}): GraphSnapshot {
+  return {
+    mode: "cycles",
+    directed: true,
+    start: -1,
+    vertices: [],
+    edges: [],
+    adjacencyList: [],
+    matrix: [],
+    active: -1,
+    path: [],
+    visited: [],
+    edgeCheck: null,
+    operation: "",
+    result: "циклов нет",
     ...overrides,
   };
 }
@@ -97,6 +119,22 @@ describe("isGraphFrame: снимки графа", () => {
 
     const badActive = startSnapshot({ active: -2 });
     expect(isGraphFrame(graphFrame(badActive))).toBe(false);
+  });
+
+  it("принимает кадр cycles на пустом графе: start -1 и итог", () => {
+    expect(isGraphFrame(graphFrame(cyclesEmptySnapshot()))).toBe(true);
+    // На непустом графе start -1 не имеет смысла: у dfs/bfs старт обязан
+    // существовать, поэтому -1 допустим только при vertices = [].
+    const badStart = startSnapshot({ start: -1 });
+    expect(isGraphFrame(graphFrame(badStart))).toBe(false);
+  });
+
+  it("отвергает нестроковый result", () => {
+    const badResult = {
+      ...startSnapshot(),
+      result: 42,
+    } as unknown as GraphSnapshot;
+    expect(isGraphFrame(graphFrame(badResult))).toBe(false);
   });
 
   it("отвергает вершины не 0..n-1, неуникальные id и кривые представления", () => {
@@ -322,5 +360,94 @@ describe("renderFrame: шаги DFS", () => {
     expect(first.containerEl.querySelectorAll(".graph-node.active")).toHaveLength(0);
     expect(first.containerEl.querySelectorAll(".graph-node.visited")).toHaveLength(0);
     expect(vertexCell(first.containerEl, 0)).not.toBeNull(); // топология на месте
+  });
+
+  it("итог Run рисуется строкой с data-result, пустой итог — нет", () => {
+    const cycles = renderToDOM(graphFrame(cyclesEmptySnapshot()));
+    const result = cycles.containerEl.querySelector(".graph-result");
+    expect(result?.textContent).toBe("Результат: циклов нет");
+    expect(result?.getAttribute("data-result")).toBe("циклов нет");
+
+    const dfs = renderToDOM(graphFrame(startSnapshot()));
+    expect(dfs.containerEl.querySelector(".graph-result")).toBeNull();
+  });
+});
+
+describe("renderFrame: геометрия холста", () => {
+  it("координаты рёбер совпадают с позициями ячеек вершин (общий transform)", () => {
+    const snap = startSnapshot();
+    const { containerEl } = renderToDOM(graphFrame(snap));
+    // Общий transform единичной окружности → 0..100: и атрибуты line,
+    // и проценты ячеек считаются одной формулой ((x+1)*50, (y+1)*50).
+    for (const e of snap.edges) {
+      const line = containerEl.querySelector(`line.graph-edge[data-edge='${e.from}-${e.to}']`);
+      const from = snap.vertices[e.from];
+      const to = snap.vertices[e.to];
+      expect(line?.getAttribute("x1")).toBe(String((from.x + 1) * 50));
+      expect(line?.getAttribute("y1")).toBe(String((from.y + 1) * 50));
+      expect(line?.getAttribute("x2")).toBe(String((to.x + 1) * 50));
+      expect(line?.getAttribute("y2")).toBe(String((to.y + 1) * 50));
+    }
+    for (const v of snap.vertices) {
+      const cell = vertexCell(containerEl, v.id) as HTMLDivElement;
+      expect(cell.style.left).toBe(`${(v.x + 1) * 50}%`);
+      expect(cell.style.top).toBe(`${(v.y + 1) * 50}%`);
+    }
+    // Толщина обводки — экранная: viewBox растягивается на холст,
+    // non-scaling-stroke держит ширину в экранных пикселях.
+    expect(containerEl.querySelector("line.graph-edge")?.getAttribute("vector-effect")).toBe(
+      "non-scaling-stroke",
+    );
+  });
+
+  it("петля рисуется явной дугой снаружи вершины, а не нулевой линией", () => {
+    const snap = startSnapshot({
+      vertices: circlePositions(4),
+      edges: [{ from: 1, to: 1 }],
+      adjacencyList: [[], [1], [], []],
+      matrix: [
+        [0, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+      ],
+    });
+    const { containerEl } = renderToDOM(graphFrame(snap));
+    const loop = containerEl.querySelector("path.graph-edge[data-edge='1-1']");
+    expect(loop).not.toBeNull();
+    // Нулевой линии петли нет, дуга несёт непустую геометрию.
+    expect(containerEl.querySelector("line.graph-edge[data-edge='1-1']")).toBeNull();
+    const d = loop?.getAttribute("d") ?? "";
+    expect(d.length).toBeGreaterThan(0);
+    expect(d).toMatch(/^M /);
+    // Undirected-петля без стрелки.
+    expect(loop?.getAttribute("marker-end")).toBeNull();
+    // Подсветка шага работает на петле, как на обычном ребре.
+    const checked = renderToDOM(
+      graphFrame({ ...snap, edgeCheck: { from: 1, to: 1, state: "skip" } }),
+    );
+    expect(checked.containerEl.querySelector("path.graph-edge[data-edge='1-1']")?.classList.contains("active")).toBe(
+      true,
+    );
+  });
+
+  it("directed-петля несёт стрелку; обычные рёбра — линии", () => {
+    const snap = startSnapshot({
+      directed: true,
+      vertices: circlePositions(2),
+      edges: [
+        { from: 0, to: 1 },
+        { from: 1, to: 1 },
+      ],
+      adjacencyList: [[1], [1]],
+      matrix: [
+        [0, 1],
+        [0, 1],
+      ],
+    });
+    const { containerEl } = renderToDOM(graphFrame(snap));
+    expect(containerEl.querySelectorAll("line.graph-edge")).toHaveLength(1);
+    const loop = containerEl.querySelector("path.graph-edge[data-edge='1-1']");
+    expect(loop?.getAttribute("marker-end")).toBe("url(#graph-arrow)");
   });
 });

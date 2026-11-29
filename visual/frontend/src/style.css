@@ -705,9 +705,21 @@ code {
   color: var(--muted);
 }
 
+/* Итог Run (режим cycles: «циклов нет») — заметная строка под режимом. */
+.graph-result {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--found);
+}
+
 .graph-canvas {
   position: relative;
-  height: 320px;
+  width: 100%;
+  max-width: 420px;
+  /* Квадратный холст: SVG рёбер и ячейки вершин делят одну систему
+     координат (0..100) — при равных сторонах масштаб SVG совпадает
+     с процентным позиционированием ячеек до пикселя. */
+  aspect-ratio: 1 / 1;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: white;

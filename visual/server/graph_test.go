@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,7 +106,7 @@ func assertGraphFrame(t *testing.T, f frame.Frame, n int) {
 
 	// Все поля снимка присутствуют в проволочной форме: null тоже контракт.
 	for _, key := range []string{"mode", "directed", "start", "vertices", "edges",
-		"adjacencyList", "matrix", "active", "path", "visited", "edgeCheck", "operation"} {
+		"adjacencyList", "matrix", "active", "path", "visited", "edgeCheck", "operation", "result"} {
 		if _, has := data[key]; !has {
 			t.Fatalf("кадр шага %d: в снимке нет поля %q", f.Step, key)
 		}
@@ -299,6 +300,30 @@ func assertGraphInts(t *testing.T, f frame.Frame, field string, want ...int) {
 	}
 }
 
+// graphIntMatrix — матрица целых из JSON-массива массивов снимка
+// (adjacencyList или matrix): содержимое, привязанное к известным рёбрам
+// ввода, а не только форма.
+func graphIntMatrix(t *testing.T, f frame.Frame, field string) [][]int {
+	t.Helper()
+
+	raw, ok := graphData(t, f)[field].([]any)
+	if !ok {
+		t.Fatalf("кадр шага %d: поле %s не массив: %#v", f.Step, field, graphData(t, f)[field])
+	}
+	out := make([][]int, len(raw))
+	for i, row := range raw {
+		cells, ok := row.([]any)
+		if !ok {
+			t.Fatalf("кадр шага %d: %s[%d] не массив: %#v", f.Step, field, i, row)
+		}
+		out[i] = make([]int, len(cells))
+		for j, c := range cells {
+			out[i][j] = int(c.(float64))
+		}
+	}
+	return out
+}
+
 // graphVisitedOf — посещённые вершины кадра в порядке обхода.
 func graphVisitedOf(t *testing.T, f frame.Frame) []int {
 	t.Helper()
@@ -355,6 +380,22 @@ func TestRunGraphDFSSequence(t *testing.T) {
 		t.Fatalf("стартовый кадр: start = %v, ожидается 0", startVal)
 	}
 	graphExplanationHas(t, start, "Рекурсивный DFS", "неориентированном графе", "вершина 0")
+
+	// Содержимое представлений привязано к известным рёбрам ввода, а не
+	// только к форме: список и матрица строятся из тех же четырёх пар.
+	wantList := [][]int{{1, 2}, {0, 3}, {0, 3}, {1, 2}}
+	if got := graphIntMatrix(t, start, "adjacencyList"); !reflect.DeepEqual(got, wantList) {
+		t.Fatalf("стартовый кадр: adjacencyList = %v, ожидается %v (по рёбрам ввода)", got, wantList)
+	}
+	wantMatrix := [][]int{
+		{0, 1, 1, 0},
+		{1, 0, 0, 1},
+		{1, 0, 0, 1},
+		{0, 1, 1, 0},
+	}
+	if got := graphIntMatrix(t, start, "matrix"); !reflect.DeepEqual(got, wantMatrix) {
+		t.Fatalf("стартовый кадр: matrix = %v, ожидается %v (по рёбрам ввода)", got, wantMatrix)
+	}
 
 	// Вход в вершину 0: путь из одной вершины, первое посещение.
 	assertGraphInts(t, frames[1], "path", 0)
@@ -488,6 +529,116 @@ func TestRunGraphDirectedOppositeEdgesSSE(t *testing.T) {
 	assertGraphEdgeCheck(t, frames[4], 1, 0, render.GraphEdgeSkip)
 }
 
+// TestRunGraphDisconnectedReachableOnlySSE — несвязный граф: visited
+// содержит только вершины, достижимые из старта (компонента {0,1,2} при
+// старте 1); вершины второй компоненты {3,4} не посещаются ни на одном
+// кадре, но полная топология и оба представления видны в каждом кадре.
+// Проверки содержимого кадров — без сверки с рендерером (он и так автор
+// кадров): порядок обхода и недостижимость читаются из потока напрямую.
+func TestRunGraphDisconnectedReachableOnlySSE(t *testing.T) {
+	frames := doRunGraphSSE(t, graphParams(map[string]string{
+		"vertices": "5",
+		"edges":    "0 1\n1 2\n3 4",
+		"start":    "1",
+	}))
+	assertGraphFrames(t, frames, 5)
+	// 1 старт + 3 входа + 3 выхода + 4 проверки рёбер (по списку смежности
+	// компоненты старта: 0:[1], 1:[0,2], 2:[1]).
+	if len(frames) != 11 {
+		t.Fatalf("кадров = %d, ожидается 11", len(frames))
+	}
+
+	// Финальный порядок посещения — фактический обход компоненты старта:
+	// DFS(1) идёт 1 → 0 → 2, вершины 3 и 4 недостижимы из старта.
+	last := frames[len(frames)-1]
+	if got, want := graphVisitedOf(t, last), []int{1, 0, 2}; !equalGraphInts(got, want) {
+		t.Fatalf("финальный кадр: visited = %v, ожидается %v — только достижимые из старта", got, want)
+	}
+	// Ни один кадр не отмечает вершину другой компоненты посещённой.
+	for _, f := range frames {
+		for _, v := range graphVisitedOf(t, f) {
+			if v == 3 || v == 4 {
+				t.Fatalf("кадр шага %d: visited содержит %d из недостижимой компоненты {3, 4}", f.Step, v)
+			}
+		}
+	}
+
+	// Полная топология на стартовом кадре: обе компоненты в представлениях.
+	start := frames[0]
+	wantList := [][]int{{1}, {0, 2}, {1}, {4}, {3}}
+	if got := graphIntMatrix(t, start, "adjacencyList"); !reflect.DeepEqual(got, wantList) {
+		t.Fatalf("стартовый кадр: adjacencyList = %v, ожидается %v (включая компоненту {3, 4})", got, wantList)
+	}
+	wantMatrix := [][]int{
+		{0, 1, 0, 0, 0},
+		{1, 0, 1, 0, 0},
+		{0, 1, 0, 0, 0},
+		{0, 0, 0, 0, 1},
+		{0, 0, 0, 1, 0},
+	}
+	if got := graphIntMatrix(t, start, "matrix"); !reflect.DeepEqual(got, wantMatrix) {
+		t.Fatalf("стартовый кадр: matrix = %v, ожидается %v (включая компоненту {3, 4})", got, wantMatrix)
+	}
+}
+
+// TestRunGraphCyclesEmptyGraphSSE — cycles на пустом графе (0 вершин) —
+// валидный Run (AC тикета): единственный кадр kind="graph" с итогом
+// «циклов нет», а не отклонение входа. Непустой поиск циклов — тикет 48.
+func TestRunGraphCyclesEmptyGraphSSE(t *testing.T) {
+	params := url.Values{
+		"vertices": {"0"},
+		"edges":    {""},
+		"directed": {"true"},
+		"mode":     {"cycles"},
+	}
+	frames := doRunGraphSSE(t, params)
+	if len(frames) != 1 {
+		t.Fatalf("кадров = %d, ожидается 1 (кадр с итогом)", len(frames))
+	}
+	f := frames[0]
+	if f.Kind != frame.KindGraph {
+		t.Fatalf("kind = %q, ожидается %q", f.Kind, frame.KindGraph)
+	}
+	if f.Step != 1 {
+		t.Fatalf("step = %d, ожидается 1", f.Step)
+	}
+	data := graphData(t, f)
+	if mode, _ := data["mode"].(string); mode != render.GraphModeCycles {
+		t.Fatalf("mode = %q, ожидается %q", mode, render.GraphModeCycles)
+	}
+	if result, _ := data["result"].(string); result != "циклов нет" {
+		t.Fatalf("result = %q, ожидается «циклов нет»", result)
+	}
+	graphExplanationHas(t, f, "циклов нет")
+	// Пустой снимок честно пуст во всех полях топологии и хода.
+	for _, field := range []string{"vertices", "edges", "adjacencyList", "matrix", "path", "visited"} {
+		got, ok := data[field].([]any)
+		if !ok || len(got) != 0 {
+			t.Fatalf("кадр cycles на пустом графе: поле %s = %#v, ожидается пустой массив", field, data[field])
+		}
+	}
+	if got := int(data["active"].(float64)); got != -1 {
+		t.Fatalf("active = %d, ожидается -1 (хода нет)", got)
+	}
+	if got := int(data["start"].(float64)); got != -1 {
+		t.Fatalf("start = %d, ожидается -1 (стартовой вершины нет)", got)
+	}
+	if _, _, _, isNull := graphEdgeCheckOf(t, f); !isNull {
+		t.Fatalf("кадр cycles на пустом графе: edgeCheck не null")
+	}
+}
+
+// TestRunGraphBlankTargetMeansAbsent — target из одних пробелов — параметр
+// не задан (зеркально с фронтендом, где пустое поле не уезжает в URL):
+// dfs-Run проходит как без target.
+func TestRunGraphBlankTargetMeansAbsent(t *testing.T) {
+	frames := doRunGraphSSE(t, graphParams(map[string]string{"target": "  "}))
+	assertGraphFrames(t, frames, 4)
+	if len(frames) != 17 {
+		t.Fatalf("кадров = %d, ожидается 17", len(frames))
+	}
+}
+
 // TestRunGraphFrameCountBound — верхняя граница потока: полный связный
 // undirected-граф на лимитах (20 вершин, 100 рёбер) даёт 241 кадр —
 // в пределах 2V + 2E + 2 = 242.
@@ -605,7 +756,10 @@ func TestRunGraphValidation(t *testing.T) {
 		{"start вне диапазона", map[string]string{"start": "4"}, nil, "вне диапазона вершин"},
 		{"dfs с target", map[string]string{"target": "2"}, nil, "target принимается только в режиме bfs"},
 		{"cycles со start", map[string]string{"mode": "cycles", "start": "0"}, nil, "start не принимается в режиме cycles"},
-		{"cycles с target", map[string]string{"mode": "cycles", "target": "0"}, nil, "не принимается в режиме cycles"},
+		{"cycles с target", map[string]string{"mode": "cycles", "target": "0"}, []string{"start"}, "target принимается только в режиме bfs"},
+		{"cycles со start и target", map[string]string{"mode": "cycles", "target": "0"}, nil, "start не принимается в режиме cycles"},
+		{"start из пробелов", map[string]string{"start": "   "}, nil, "start обязателен"},
+		{"cycles с target из пробелов", map[string]string{"mode": "cycles", "target": "   "}, []string{"start"}, "не реализован"},
 		{"dfs на пустом графе", map[string]string{"vertices": "0", "edges": "", "start": "0"}, nil, "граф без вершин"},
 		{"bfs на пустом графе", map[string]string{"mode": "bfs", "vertices": "0", "edges": "", "start": "0"}, nil, "граф без вершин"},
 		{"больше 100 рёбер", map[string]string{"vertices": "20", "edges": manyEdges.String()}, nil, "не более 100 рёбер"},

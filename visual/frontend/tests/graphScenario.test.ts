@@ -90,11 +90,12 @@ describe("parseGraphEdgesInput", () => {
 });
 
 describe("parseGraphMode и parseGraphDirected", () => {
-  it("режим — ровно dfs, bfs или cycles", () => {
+  it("режим — ровно dfs, bfs или cycles, без обрезки пробелов (зеркало сервера)", () => {
     expect(parseGraphMode("dfs")).toBe("dfs");
     expect(parseGraphMode("bfs")).toBe("bfs");
     expect(parseGraphMode("cycles")).toBe("cycles");
-    expect(() => parseGraphMode("")).toThrow("выберите режим");
+    expect(() => parseGraphMode("")).toThrow("неизвестный режим «»");
+    expect(() => parseGraphMode(" dfs ")).toThrow("неизвестный режим « dfs »");
     expect(() => parseGraphMode("walk")).toThrow("неизвестный режим «walk»");
   });
 
@@ -149,6 +150,20 @@ describe("parseGraphScenario", () => {
     );
   });
 
+  it("start и target из одних пробелов — параметр не задан (зеркало сервера)", () => {
+    // Пустое поле и поле из пробелов — отсутствие параметра: «start обязателен»,
+    // а не «не удалось разобрать».
+    expect(() => parseGraphScenario(fields({ start: "   " }))).toThrow(
+      "start обязателен для режима dfs",
+    );
+    // В cycles пробельный start тоже считается незаданным — сценарий валиден.
+    const cyclesWithBlankStart = parseGraphScenario(fields({ mode: "cycles", start: "  " }));
+    expect(cyclesWithBlankStart.start).toBeNull();
+    expect(cyclesWithBlankStart.mode).toBe("cycles");
+    // Пробельный target в dfs — незаданный target: сценарий валиден.
+    expect(parseGraphScenario(fields({ target: "  " })).target).toBeNull();
+  });
+
   it("dfs и bfs на пустом графе (0 вершин) отклоняются", () => {
     expect(() => parseGraphScenario(fields({ vertices: "0", edges: "", start: "0" }))).toThrow(
       "граф без вершин: обходу dfs не с чего начаться",
@@ -201,5 +216,16 @@ describe("buildGraphRunURL", () => {
     );
     expect(url).toContain("mode=cycles");
     expect(url).not.toContain("start=");
+  });
+
+  it("cycles на пустом графе — валидный URL без start и target", () => {
+    const scenario = parseGraphScenario(
+      fields({ mode: "cycles", vertices: "0", edges: "", start: "" }),
+    );
+    expect(scenario.start).toBeNull();
+    expect(scenario.vertices).toBe(0);
+    expect(buildGraphRunURL(scenario)).toBe(
+      "/api/run/graph?vertices=0&edges=&directed=false&mode=cycles",
+    );
   });
 });

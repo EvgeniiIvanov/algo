@@ -104,18 +104,15 @@ export function parseGraphEdgesInput(raw: string, vertices: number, directed: bo
 }
 
 /**
- * Разобрать режим графа: ровно dfs, bfs или cycles. Бросает Error для
- * пустого и неизвестного значения.
+ * Разобрать режим графа: ровно dfs, bfs или cycles — без обрезки пробелов,
+ * как на сервере (спека: «ровно»); пустое и обрамлённое пробелами значение
+ * отклоняется. Бросает Error с понятным сообщением.
  */
 export function parseGraphMode(raw: string): GraphMode {
-  const trimmed = raw.trim();
-  if (trimmed === "") {
-    throw new Error("выберите режим: dfs, bfs или cycles");
+  if (!isGraphMode(raw)) {
+    throw new Error(`неизвестный режим «${raw}»: ожидается dfs, bfs или cycles`);
   }
-  if (!isGraphMode(trimmed)) {
-    throw new Error(`неизвестный режим «${trimmed}»: ожидается dfs, bfs или cycles`);
-  }
-  return trimmed;
+  return raw;
 }
 
 /**

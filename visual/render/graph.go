@@ -78,6 +78,7 @@ type GraphSnapshot struct {
 	Visited       []GraphVisit      `json:"visited"`       // посещённые вершины с порядковыми номерами, с 1; не nil
 	EdgeCheck     *GraphEdgeCheck   `json:"edgeCheck"`     // ребро шага; nil — шаг без проверки ребра: JSON null
 	Operation     string            `json:"operation"`     // имя шага ("вход в 0", "ребро 0→1"); пусто — стартовый кадр
+	Result        string            `json:"result"`        // итог Run режима cycles («циклов нет»); пусто — у шага нет итога
 }
 
 // GraphDFSRun — Frame Renderer рекурсивного DFS: строит граф из входа
@@ -117,6 +118,28 @@ func GraphDFSFrames(n int, edges []graphs.Edge, directed bool, start int) ([]fra
 		return nil, err
 	}
 	return frames, nil
+}
+
+// GraphCyclesEmptyRun — Run режима cycles на пустом графе (0 вершин):
+// сканировать нечего — единственный кадр с итогом «циклов нет» (спека:
+// cycles на пустом графе — валидный результат, а не ошибка входа).
+// Стартовой вершины нет, поэтому снимок несёт start = -1. Непустой режим
+// cycles — тикет 48: его вход маршрут отклоняет до Run.
+func GraphCyclesEmptyRun(directed bool, emit func(frame.Frame)) {
+	r := &graphFrames{
+		mode:       GraphModeCycles,
+		directed:   directed,
+		start:      -1,
+		vertices:   graphCircleLayout(0),
+		edges:      graphEdgeList(nil),
+		adj:        [][]int{},
+		matrix:     [][]int{},
+		active:     -1,
+		visitedSet: map[int]bool{},
+		emit:       emit,
+	}
+	r.result = "циклов нет"
+	r.frame(nil, "", "На пустом графе циклов нет: вершин и рёбер нет — циклу негде возникнуть.")
 }
 
 // graphCircleLayout — детерминированная круговая раскладка: вершина 0
@@ -167,6 +190,7 @@ type graphFrames struct {
 	path       []int             // текущий путь рекурсии
 	visited    []GraphVisit      // посещённые вершины с порядком
 	visitedSet map[int]bool      // visited для классификации рёбер
+	result     string            // итог Run (режим cycles); пусто — у шага нет итога
 	step       int
 	emit       func(frame.Frame)
 }
@@ -274,6 +298,7 @@ func (r *graphFrames) frame(edgeCheck *GraphEdgeCheck, operation, explanation st
 			Visited:       append([]GraphVisit{}, r.visited...), // не nil: пустой список — []
 			EdgeCheck:     edgeCheck,
 			Operation:     operation,
+			Result:        r.result,
 		},
 	})
 }

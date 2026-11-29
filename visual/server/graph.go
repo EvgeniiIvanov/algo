@@ -57,9 +57,20 @@ func handleGraph(w http.ResponseWriter, r *http.Request) {
 				log.Printf("вход прошёл валидацию, но рендерер его отклонил: %v", err)
 			}
 		})
+	case render.GraphModeCycles:
+		// Поиск циклов реализован пока только для пустого графа (спека:
+		// валидный Run с результатом «циклов нет»); непустой вход —
+		// тикет 48, отклоняется до SSE.
+		if in.vertices != 0 {
+			writeError(w, fmt.Errorf("режим %q ещё не реализован: визуализируется только dfs", in.mode))
+			return
+		}
+		runStreaming(w, r, func(emit func(frame.Frame)) {
+			render.GraphCyclesEmptyRun(in.directed, emit)
+		})
 	default:
-		// bfs и cycles — известные режимы маршрута, их Run — следующие
-		// тикеты (47 и 48); параметр mode они уже принимают.
+		// bfs — известный режим маршрута, его Run — следующий тикет (47);
+		// параметр mode он уже принимает.
 		writeError(w, fmt.Errorf("режим %q ещё не реализован: визуализируется только dfs", in.mode))
 	}
 }
@@ -226,7 +237,9 @@ func parseGraphEdges(q url.Values, vertices int, directed bool) ([]graphs.Edge, 
 
 // parseGraphStartTarget — параметры start и target по режиму: start
 // обязателен для dfs/bfs (в диапазоне 0..vertices-1) и запрещён в cycles;
-// target необязателен и допустим только в bfs.
+// target необязателен и допустим только в bfs. Значение из одних пробелов —
+// параметр не задан (зеркально с фронтендом, где пустое поле не уезжает в
+// URL); грамматика разбора чисел от этого не меняется.
 func parseGraphStartTarget(q url.Values, in *graphRunInput) error {
 	startRaw, startPresent, err := querySingle(q, "start")
 	if err != nil {
@@ -235,6 +248,12 @@ func parseGraphStartTarget(q url.Values, in *graphRunInput) error {
 	targetRaw, targetPresent, err := querySingle(q, "target")
 	if err != nil {
 		return err
+	}
+	if startPresent && strings.TrimSpace(startRaw) == "" {
+		startPresent = false
+	}
+	if targetPresent && strings.TrimSpace(targetRaw) == "" {
+		targetPresent = false
 	}
 
 	switch in.mode {
