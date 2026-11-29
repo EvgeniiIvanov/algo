@@ -1254,6 +1254,15 @@ const GRAPH_NODE_HALF_SIDE = 3.2;
  */
 const GRAPH_NODE_ACTIVE_SCALE = 1.1;
 
+/**
+ * Коэффициент подсветки посещённой вершины — зеркало style.css
+ * (.graph-node.visited scale(1.05)). Посещённая вершина крупнее базовой
+ * ячейки: обрезка directed-ребра у её границы учитывает масштаб, иначе
+ * остриё прячется под разросшейся ячейкой. Масштаб активной вершины (1.1)
+ * старше — style.css .graph-node.visited.active.
+ */
+const GRAPH_NODE_VISITED_SCALE = 1.05;
+
 /** Единичная окружность снимка → общие координаты SVG/ячеек (в полях 16..84). */
 function graphPt(v: GraphVertexLike): [number, number] {
   return [
@@ -1356,15 +1365,20 @@ function graphCanvas(snap: GraphSnapshot): HTMLElement {
         // максимум координат единичного направления (по диагонали граница
         // дальше — до полудиагонали). Постоянная радиальная обрезка на
         // диагональных рёбах оставляла остриё внутри квадрата. Активная
-        // вершина рисуется с масштабом 1.1 — её ячейка разрастается, обрезка
-        // учитывает масштаб.
+        // вершина рисуется с масштабом 1.1, посещённая — с 1.05: их ячейки
+        // разрастаются, обрезка учитывает масштаб.
         const dx = tx - x1;
         const dy = ty - y1;
         const len = Math.hypot(dx, dy);
         if (len > 0) {
           const ux = dx / len;
           const uy = dy / len;
-          const half = GRAPH_NODE_HALF_SIDE * (snap.active === e.to ? GRAPH_NODE_ACTIVE_SCALE : 1);
+          const toVisited = snap.visited.some((item) => item.vertex === e.to);
+          // Активная цель старше посещённой (зеркало style.css
+          // .graph-node.visited.active): полусторона обрезки — ×1.1 либо ×1.05.
+          const half =
+            GRAPH_NODE_HALF_SIDE *
+            (snap.active === e.to ? GRAPH_NODE_ACTIVE_SCALE : toVisited ? GRAPH_NODE_VISITED_SCALE : 1);
           const trim = Math.min(half / Math.max(Math.abs(ux), Math.abs(uy)), len / 2);
           x2 = tx - ux * trim;
           y2 = ty - uy * trim;

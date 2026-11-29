@@ -782,6 +782,18 @@ code {
 .graph-node.visited {
   background: #dcfce7;
   border-color: var(--found);
+  /* Посещённая вершина чуть крупнее — как прочие .cell.visited (1.05).
+     translate обязателен в той же строке: generic .cell.visited своей
+     scale(1.05) перебивает центрирование .graph-node (специфичность выше),
+     и ячейка уезжает из своего центра, пока рёбра SVG остаются на местах. */
+  transform: translate(-50%, -50%) scale(1.05);
+}
+
+/* Активная вершина бывает и посещённой (вход в неё): масштаб active 1.1
+   старше масштаба visited 1.05 — зеркало render.ts (обрезка directed-рёбер
+   у активной цели считает полусторону ×1.1). */
+.graph-node.visited.active {
+  transform: translate(-50%, -50%) scale(1.1);
 }
 
 /* Номер посещения — в правом верхнем углу ячейки вершины. */

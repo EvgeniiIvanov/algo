@@ -4,6 +4,9 @@
 // с порядком, оба представления (список и матрица смежности), изолированные
 // вершины и граф без рёбер. DOM ниже публичного renderer-интерфейса
 // не проверяем.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { MAX_GRAPH_EDGES, MAX_GRAPH_VERTICES } from "../src/graph";
 import { isGraphFrame, renderFrame } from "../src/render";
@@ -40,6 +43,20 @@ const GRAPH_NODE_HALF_SIDE = 3.2;
 /** Масштаб подсветки активной вершины — зеркало style.css
  * (.graph-node.active scale(1.1)) и render.ts (GRAPH_NODE_ACTIVE_SCALE). */
 const GRAPH_NODE_ACTIVE_SCALE = 1.1;
+
+/** Масштаб подсветки посещённой вершины — зеркало style.css
+ * (.graph-node.visited scale(1.05)) и render.ts (GRAPH_NODE_VISITED_SCALE). */
+const GRAPH_NODE_VISITED_SCALE = 1.05;
+
+/** Тело CSS-правила из style.css: текст между скобками точного селектора.
+ * jsdom не считает каскад стилей, а баги позиционирования ячеек живут
+ * именно в каскаде — правило проверяется по тексту. */
+function cssRuleBody(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+  if (match === null) throw new Error(`в style.css нет правила ${selector}`);
+  return match[1];
+}
 
 /**
  * bbox дуги из атрибута d («M sx sy A r r 0 large sweep ex ey») — так, как
@@ -461,9 +478,12 @@ describe("renderFrame: шаги DFS", () => {
         // Остриё маркера — на линии или чуть за её концом.
         const tipX = x2 + ux * tipPastEnd;
         const tipY = y2 + uy * tipPastEnd;
-        // Полусторона ячейки цели: активная вершина рисуется крупнее (×1.1).
+        // Полусторона ячейки цели: активная (×1.1) и посещённая (×1.05)
+        // вершины рисуются крупнее базовой ячейки, active старше visited.
+        const toVisited = snapshot.visited.some((item) => item.vertex === e.to);
         const half =
-          GRAPH_NODE_HALF_SIDE * (snapshot.active === e.to ? GRAPH_NODE_ACTIVE_SCALE : 1);
+          GRAPH_NODE_HALF_SIDE *
+          (snapshot.active === e.to ? GRAPH_NODE_ACTIVE_SCALE : toVisited ? GRAPH_NODE_VISITED_SCALE : 1);
         const squareDist = (px: number, py: number) =>
           Math.max(Math.abs(px - cx), Math.abs(py - cy));
         // Остриё — на границе квадрата ячейки цели: снаружи непрозрачной
@@ -499,6 +519,48 @@ describe("renderFrame: шаги DFS", () => {
     };
     const activeDom = renderToDOM(graphFrame(activeSnap));
     checkArrow(activeSnap, activeDom.containerEl);
+    // Реальный кадр выхода из вершины 1 (после разбора её поддерева —
+    // выхода из 3): активной снова стала 0, вершина 1 остаётся посещённой,
+    // но уже не активна — ячейка рисуется с масштабом 1.05. Диагональное
+    // ребро 0→1 целился бы в границу базовой ячейки (3.2) и прятал остриё
+    // под разросшейся посещённой ячейкой (3.2·1.05 ≈ 3.36): обрезка
+    // учитывает масштаб посещённой цели.
+    const visitedSnap: GraphSnapshot = {
+      ...startSnapshot({ directed: true }),
+      active: 0,
+      path: [0],
+      visited: [
+        { vertex: 0, position: 1 },
+        { vertex: 1, position: 2 },
+        { vertex: 3, position: 3 },
+      ],
+    };
+    const visitedDom = renderToDOM(graphFrame(visitedSnap));
+    const visitedCell = vertexCell(visitedDom.containerEl, 1);
+    expect(visitedCell?.classList.contains("visited")).toBe(true);
+    expect(visitedCell?.classList.contains("active")).toBe(false);
+    checkArrow(visitedSnap, visitedDom.containerEl);
+  });
+
+  it("посещённая неактивная вершина остаётся центрированной (regression, каскад style.css)", () => {
+    // Generic .cell.visited (scale 1.05, специфичность 0-2-0) перебивал
+    // центрирование .graph-node (translate(-50%, -50%), 0-1-0): посещённая
+    // вершина уезжала из своего центра на полстороны, а рёбра SVG оставались
+    // на местах — остриё и конец ребра отрывались от ячейки. Правило
+    // .graph-node.visited обязано нести translate вместе с масштабом;
+    // active+visited — масштаб active (1.1), как считает обрезка render.ts.
+    // Путь — строкой через fileURLToPath: глобальный в jsdom URL не умеет
+    // базу file:// и уводит относительный путь на http://localhost.
+    const css = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "..", "src", "style.css"),
+      "utf8",
+    );
+    expect(cssRuleBody(css, ".graph-node.visited")).toContain(
+      "transform: translate(-50%, -50%) scale(1.05)",
+    );
+    expect(cssRuleBody(css, ".graph-node.visited.active")).toContain(
+      "transform: translate(-50%, -50%) scale(1.1)",
+    );
   });
 
   it("перерисовывает снимок целиком: подсветки не переживают кадр", () => {
