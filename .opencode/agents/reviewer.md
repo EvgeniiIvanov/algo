@@ -1,7 +1,7 @@
 ---
 description: Independently reviews changes for correctness, regressions, and maintainability
 mode: subagent
-model: opencode-go/kimi-k3.1-pro
+model: opencode-go/glm-5.3
 permissions:
   # Agent rules are appended after the shared rules in opencode.json and the
   # last matching rule wins, so the blanket shell deny must stay first here and

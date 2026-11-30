@@ -1,7 +1,7 @@
 ---
 description: Implements scoped changes using the repository's existing stack and conventions
 mode: subagent
-model: opencode-go/glm-5.3-flash
+model: opencode-go/deepseek-v4.1-flash-1017
 permissions:
   # Shared rules in opencode.json run first: a global `shell *` ask is the
   # safety fallback, native deny rules cover explicitly matched direct forms
