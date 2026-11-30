@@ -85,6 +85,8 @@ function init(): void {
   const graphDirectedEl = getElement<HTMLSelectElement>("graph-directed");
   const graphModeEl = getElement<HTMLSelectElement>("graph-mode");
   const graphStartEl = getElement<HTMLInputElement>("graph-start");
+  const graphTargetEl = getElement<HTMLInputElement>("graph-target");
+  const graphTargetFieldEl = getElement<HTMLElement>("graph-target-field");
   const binarySearchInputsEl = getElement<HTMLElement>("binary-search-inputs");
   const stackInputsEl = getElement<HTMLElement>("stack-inputs");
   const queueInputsEl = getElement<HTMLElement>("queue-inputs");
@@ -106,6 +108,12 @@ function init(): void {
   const seekEl = getElement<HTMLInputElement>("seek");
   const frameLabelEl = getElement<HTMLElement>("frame-label");
 
+  // Цель существует только в bfs: поле показываем под режим, в dfs оно
+  // скрыто и его значение не уезжает в URL.
+  const syncGraphTarget = (): void => {
+    graphTargetFieldEl.hidden = graphModeEl.value !== "bfs";
+  };
+
   // Показываем поля ввода под выбранный алгоритм: у каждого свой блок.
   const syncInputs = (): void => {
     const algorithm = algorithmEl.value;
@@ -121,8 +129,10 @@ function init(): void {
     bstInputsEl.hidden = algorithm !== "bst";
     trieInputsEl.hidden = algorithm !== "trie";
     graphInputsEl.hidden = algorithm !== "graph";
+    syncGraphTarget();
   };
   algorithmEl.addEventListener("change", syncInputs);
+  graphModeEl.addEventListener("change", syncGraphTarget);
   syncInputs();
 
   const player = createPlayer([]);
@@ -199,6 +209,7 @@ function init(): void {
           directed: graphDirectedEl.value,
           mode: graphModeEl.value,
           start: graphStartEl.value,
+          target: graphModeEl.value === "bfs" ? graphTargetEl.value : "",
         });
         url = buildGraphRunURL(scenario);
       } else if (isSortAlgorithm(algorithm)) {

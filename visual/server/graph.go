@@ -36,7 +36,7 @@ type graphRunInput struct {
 	directed bool
 	mode     string
 	start    int // осмыслен только для dfs/bfs
-	target   int // осмыслен только для bfs
+	target   int // цель bfs; -1 — не задан
 }
 
 // handleGraph — Run графа: на выходе SSE-поток кадров kind="graph"
@@ -57,21 +57,23 @@ func handleGraph(w http.ResponseWriter, r *http.Request) {
 				log.Printf("вход прошёл валидацию, но рендерер его отклонил: %v", err)
 			}
 		})
+	case render.GraphModeBFS:
+		runStreaming(w, r, func(emit func(frame.Frame)) {
+			if err := render.GraphBFSRun(in.vertices, in.edges, in.directed, in.start, in.target, emit); err != nil {
+				log.Printf("вход прошёл валидацию, но рендерер его отклонил: %v", err)
+			}
+		})
 	case render.GraphModeCycles:
 		// Поиск циклов реализован пока только для пустого графа (спека:
 		// валидный Run с результатом «циклов нет»); непустой вход —
 		// тикет 48, отклоняется до SSE.
 		if in.vertices != 0 {
-			writeError(w, fmt.Errorf("режим %q ещё не реализован: визуализируется только dfs", in.mode))
+			writeError(w, fmt.Errorf("режим %q ещё не реализован: поиск циклов — тикет 48, пока визуализируется только пустой граф", in.mode))
 			return
 		}
 		runStreaming(w, r, func(emit func(frame.Frame)) {
 			render.GraphCyclesEmptyRun(in.directed, emit)
 		})
-	default:
-		// bfs — известный режим маршрута, его Run — следующий тикет (47);
-		// параметр mode он уже принимает.
-		writeError(w, fmt.Errorf("режим %q ещё не реализован: визуализируется только dfs", in.mode))
 	}
 }
 
@@ -106,6 +108,7 @@ func parseGraphInput(r *http.Request) (*graphRunInput, error) {
 		edges:    edges,
 		directed: directed,
 		mode:     mode,
+		target:   -1, // цель не задана; parseGraphStartTarget задаёт её только для bfs
 	}
 	if err := parseGraphStartTarget(q, in); err != nil {
 		return nil, err

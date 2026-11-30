@@ -1,6 +1,7 @@
 // Тест шва фронта (docs/SPEC.md): рендер кадров kind="graph" — снимки
 // зеркалят серверные кадры (visual/render/graph.go): круговая раскладка,
-// рёбра с проверяемым ребром шага, путь рекурсии, посещённые вершины
+// рёбра с проверяемым ребром шага, состояние режимов (dfs — путь рекурсии;
+// bfs — очередь, расстояния, кратчайший путь), посещённые вершины
 // с порядком, оба представления (список и матрица смежности), изолированные
 // вершины и граф без рёбер. DOM ниже публичного renderer-интерфейса
 // не проверяем.
@@ -145,12 +146,25 @@ function startSnapshot(overrides: Partial<GraphSnapshot> = {}): GraphSnapshot {
     ],
     active: -1,
     path: [],
+    queue: [],
+    dist: [],
     visited: [],
     edgeCheck: null,
     operation: "",
     result: "",
+    target: -1,
     ...overrides,
   };
+}
+
+/** Стартовый кадр BFS того же известного графа: расстояния ещё -1, цель 3. */
+function bfsStartSnapshot(overrides: Partial<GraphSnapshot> = {}): GraphSnapshot {
+  return startSnapshot({
+    mode: "bfs",
+    target: 3,
+    dist: [-1, -1, -1, -1],
+    ...overrides,
+  });
 }
 
 /** Кадр cycles на пустом графе (зеркало render.GraphCyclesEmptyRun):
@@ -160,12 +174,15 @@ function cyclesEmptySnapshot(overrides: Partial<GraphSnapshot> = {}): GraphSnaps
     mode: "cycles",
     directed: true,
     start: -1,
+    target: -1,
     vertices: [],
     edges: [],
     adjacencyList: [],
     matrix: [],
     active: -1,
     path: [],
+    queue: [],
+    dist: [],
     visited: [],
     edgeCheck: null,
     operation: "",
@@ -693,6 +710,164 @@ describe("renderFrame: шаги DFS", () => {
     const mode = containerEl.querySelector(".graph-mode")?.textContent ?? "";
     expect(mode).toContain("Режим: cycles");
     expect(mode).not.toContain("старт");
+  });
+});
+
+describe("isGraphFrame: состояние BFS", () => {
+  it("принимает bfs-кадр с очередью, расстояниями и целью", () => {
+    expect(
+      isGraphFrame(
+        graphFrame(
+          bfsStartSnapshot({
+            active: 0,
+            queue: [1, 2],
+            dist: [0, 1, 1, -1],
+            visited: [
+              { vertex: 0, position: 1 },
+              { vertex: 1, position: 2 },
+              { vertex: 2, position: 3 },
+            ],
+            operation: "в очередь 2",
+          }),
+        ),
+      ),
+    ).toBe(true);
+    // Финальный кадр с восстановленным путём и итогом.
+    expect(
+      isGraphFrame(
+        graphFrame(
+          bfsStartSnapshot({
+            path: [0, 1, 3],
+            dist: [0, 1, 1, 2],
+            result: "кратчайший путь до 3: 0 → 1 → 3 (длина 2)",
+          }),
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("отвергает битые queue/dist/target", () => {
+    // dist не по числу вершин в bfs.
+    expect(isGraphFrame(graphFrame(bfsStartSnapshot({ dist: [0, 1] })))).toBe(false);
+    // Расстояние меньше -1.
+    expect(isGraphFrame(graphFrame(bfsStartSnapshot({ dist: [0, -2, -1, -1] })))).toBe(false);
+    // Повтор вершины в очереди.
+    expect(isGraphFrame(graphFrame(bfsStartSnapshot({ queue: [1, 1] })))).toBe(false);
+    // Ссылка на несуществующую вершину в очереди.
+    expect(isGraphFrame(graphFrame(bfsStartSnapshot({ queue: [9] })))).toBe(false);
+    // Цель вне диапазона.
+    expect(isGraphFrame(graphFrame(bfsStartSnapshot({ target: 9 })))).toBe(false);
+    // queue/dist/target вне bfs — контракт пустых полей.
+    expect(isGraphFrame(graphFrame(startSnapshot({ queue: [1] })))).toBe(false);
+    expect(isGraphFrame(graphFrame(startSnapshot({ dist: [0, -1, -1, -1] })))).toBe(false);
+    expect(isGraphFrame(graphFrame(startSnapshot({ target: 2 })))).toBe(false);
+  });
+});
+
+describe("renderFrame: шаги BFS", () => {
+  it("рисует очередь и расстояния, цель — в строке режима", () => {
+    const { containerEl } = renderToDOM(
+      graphFrame(
+        bfsStartSnapshot({
+          active: 0,
+          queue: [1, 2],
+          dist: [0, 1, 1, -1],
+          visited: [
+            { vertex: 0, position: 1 },
+            { vertex: 1, position: 2 },
+            { vertex: 2, position: 3 },
+          ],
+          operation: "в очередь 2",
+        }),
+      ),
+    );
+    expect(containerEl.querySelector(".graph-queue")?.textContent).toBe("Очередь: 1 → 2");
+    const items = containerEl.querySelectorAll(".graph-dist-item");
+    expect(items).toHaveLength(4);
+    expect(items[0].getAttribute("data-dist")).toBe("0");
+    expect(items[3].getAttribute("data-dist")).toBe("-1");
+    expect(items[3].textContent).toBe("3: -1");
+    // Расстояние дублируется на ячейке вершины.
+    expect(vertexCell(containerEl, 1)?.dataset.dist).toBe("1");
+    expect(vertexCell(containerEl, 3)?.dataset.dist).toBe("-1");
+    expect(containerEl.querySelector(".graph-mode")?.textContent).toContain("цель: 3");
+  });
+
+  it("пустая очередь подписана явно; bfs без цели не показывает цель", () => {
+    const { containerEl } = renderToDOM(graphFrame(bfsStartSnapshot({ target: -1 })));
+    expect(containerEl.querySelector(".graph-queue")?.textContent).toBe("Очередь: пуста");
+    expect(containerEl.querySelector(".graph-mode")?.textContent).not.toContain("цель");
+  });
+
+  it("финальный кадр: кратчайший путь строкой и подсветкой on-path, итог — data-result", () => {
+    const { containerEl } = renderToDOM(
+      graphFrame(
+        bfsStartSnapshot({
+          path: [0, 1, 3],
+          dist: [0, 1, 1, 2],
+          visited: [
+            { vertex: 0, position: 1 },
+            { vertex: 1, position: 2 },
+            { vertex: 2, position: 3 },
+            { vertex: 3, position: 4 },
+          ],
+          operation: "кратчайший путь",
+          result: "кратчайший путь до 3: 0 → 1 → 3 (длина 2)",
+        }),
+      ),
+    );
+    expect(containerEl.querySelector(".graph-path")?.textContent).toBe("Кратчайший путь: 0 → 1 → 3");
+    expect(vertexCell(containerEl, 0)?.classList.contains("on-path")).toBe(true);
+    expect(vertexCell(containerEl, 1)?.classList.contains("on-path")).toBe(true);
+    expect(vertexCell(containerEl, 3)?.classList.contains("on-path")).toBe(true);
+    expect(vertexCell(containerEl, 2)?.classList.contains("on-path")).toBe(false);
+    expect(containerEl.querySelector(".graph-result")?.getAttribute("data-result")).toBe(
+      "кратчайший путь до 3: 0 → 1 → 3 (длина 2)",
+    );
+  });
+
+  it("недостижимая цель: итог «пути нет» без строки пути", () => {
+    const { containerEl } = renderToDOM(
+      graphFrame(
+        bfsStartSnapshot({
+          dist: [0, 1, 1, -1],
+          visited: [
+            { vertex: 0, position: 1 },
+            { vertex: 1, position: 2 },
+            { vertex: 2, position: 3 },
+          ],
+          operation: "итог",
+          result: "пути нет: вершина 3 недостижима из 0",
+        }),
+      ),
+    );
+    expect(containerEl.querySelector(".graph-result")?.textContent).toBe(
+      "Результат: пути нет: вершина 3 недостижима из 0",
+    );
+    expect(containerEl.querySelector(".graph-path")).toBeNull();
+  });
+
+  it("подпись проверки ребра зависит от режима: bfs — постановка в очередь", () => {
+    const bfs = renderToDOM(
+      graphFrame({ ...bfsStartSnapshot(), edgeCheck: { from: 0, to: 1, state: "discover" } }),
+    );
+    expect(bfs.containerEl.querySelector(".graph-edge-check")?.textContent).toBe(
+      "Проверка ребра: 0→1 — вершина не посещена — ставим в очередь",
+    );
+    const dfs = renderToDOM(
+      graphFrame({ ...startSnapshot(), edgeCheck: { from: 0, to: 1, state: "discover" } }),
+    );
+    expect(dfs.containerEl.querySelector(".graph-edge-check")?.textContent).toBe(
+      "Проверка ребра: 0→1 — вершина не посещена — углубляемся",
+    );
+  });
+
+  it("dfs-кадр не рисует очередь и расстояния", () => {
+    const { containerEl } = renderToDOM(graphFrame(startSnapshot()));
+    expect(containerEl.querySelector(".graph-queue")).toBeNull();
+    expect(containerEl.querySelector(".graph-dist")).toBeNull();
+    expect(containerEl.querySelector(".graph-path")).toBeNull();
+    expect(vertexCell(containerEl, 0)?.dataset.dist).toBeUndefined();
   });
 });
 

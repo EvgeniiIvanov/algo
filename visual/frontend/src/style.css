@@ -705,11 +705,40 @@ code {
   color: var(--muted);
 }
 
-/* Итог Run (режим cycles: «циклов нет») — заметная строка под режимом. */
+/* Итог Run (bfs: путь/«пути нет»; cycles: «циклов нет») — заметная строка
+   под режимом. */
 .graph-result {
   font-size: 14px;
   font-weight: 600;
   color: var(--found);
+}
+
+/* Восстановленный кратчайший путь BFS — строка над холстом. */
+.graph-path {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+/* Очередь BFS и расстояния от старта — строки состояния под режимом. */
+.graph-queue {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.graph-dist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.graph-dist-item {
+  font-family: ui-monospace, Menlo, monospace;
+  background: var(--in-range);
+  border-radius: 4px;
+  padding: 0 4px;
 }
 
 .graph-canvas {
@@ -771,7 +800,7 @@ code {
   font-weight: 600;
 }
 
-/* Вершины пути рекурсии: путь от старта до активной вершины. */
+/* Вершины пути режима: рекурсии в dfs, кратчайшего пути в bfs. */
 .graph-node.on-path {
   border-color: var(--accent);
 }
