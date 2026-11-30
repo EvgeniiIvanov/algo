@@ -36,7 +36,7 @@ export interface GraphFormFields {
   directed: string;
   mode: string;
   start: string;
-  /** Поле target в форме DFS отсутствует; передаётся только тестами. */
+  /** Поле цели формы графа; осмыслен только для bfs (в dfs/cycles скрыто). */
   target?: string;
 }
 

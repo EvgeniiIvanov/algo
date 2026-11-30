@@ -4,7 +4,7 @@
 
 **Blocked by:** 46 (нужны модель графа, маршрут и рендерер `kind="graph"`).
 
-**Status:** approved (Ч2)
+**Status:** in progress
 
 Спека: `docs/SPEC.md`, модуль «Основы графов: представления, DFS, BFS и циклы».
 

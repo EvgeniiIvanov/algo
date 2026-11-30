@@ -960,8 +960,9 @@ function trieRuneLabel(id: string): string {
  * рёбра в направлении ввода, флаг directed; оба представления — список
  * и матрица смежности — обязаны присутствовать и согласовываться по
  * размеру с числом вершин. Преподаваемое состояние: активная вершина
- * (-1 — стартовый кадр), путь рекурсии, посещённые вершины с порядком
- * и проверяемое ребро (edgeCheck, состояние из закрытого множества).
+ * (-1 — стартовый кадр), путь режима (рекурсии в dfs, кратчайший в bfs),
+ * очередь и расстояния bfs, посещённые вершины с порядком и проверяемое
+ * ребро (edgeCheck, состояние из закрытого множества).
  */
 
 /** Внутренний помощник: бросает, если снимок не похож на снимок графа. */
@@ -1078,8 +1079,48 @@ function asGraphSnapshot(data: unknown): GraphSnapshot {
   }
   for (const v of obj.path) {
     if (typeof v !== "number" || !Number.isInteger(v) || !ids.has(v)) {
-      throw new Error("снимок графа: путь рекурсии состоит из идентификаторов вершин");
+      throw new Error("снимок графа: путь режима состоит из идентификаторов вершин");
     }
+  }
+  // Состояние BFS: queue — уникальные вершины снимка, dist — по значению
+  // на каждую вершину (-1 — не достигнута); вне bfs оба поля пусты.
+  if (!Array.isArray(obj.queue)) {
+    throw new Error("снимок графа: поле queue должно быть массивом");
+  }
+  const queueSeen = new Set<number>();
+  for (const q of obj.queue) {
+    if (typeof q !== "number" || !Number.isInteger(q) || !ids.has(q)) {
+      throw new Error("снимок графа: очередь состоит из идентификаторов вершин");
+    }
+    if (queueSeen.has(q)) {
+      throw new Error("снимок графа: вершина попадает в очередь не более одного раза");
+    }
+    queueSeen.add(q);
+  }
+  if (!Array.isArray(obj.dist)) {
+    throw new Error("снимок графа: поле dist должно быть массивом");
+  }
+  if (obj.mode === "bfs") {
+    if (obj.dist.length !== obj.vertices.length) {
+      throw new Error("снимок графа: поле dist в режиме bfs должно быть длины числа вершин");
+    }
+    for (const d of obj.dist) {
+      if (typeof d !== "number" || !Number.isInteger(d) || (d as number) < -1) {
+        throw new Error("снимок графа: значения dist — целые не меньше -1 (-1 — не достигнута)");
+      }
+    }
+  } else if (obj.queue.length !== 0 || obj.dist.length !== 0) {
+    throw new Error("снимок графа: queue и dist вне режима bfs должны быть пусты");
+  }
+  if (
+    typeof obj.target !== "number" ||
+    !Number.isInteger(obj.target) ||
+    !(obj.target === -1 || ids.has(obj.target as number))
+  ) {
+    throw new Error("снимок графа: поле target должно быть идентификатором вершины или -1 (цели нет)");
+  }
+  if (obj.mode !== "bfs" && obj.target !== -1) {
+    throw new Error("снимок графа: target принимается только в режиме bfs");
   }
   if (!Array.isArray(obj.visited)) {
     throw new Error("снимок графа: поле visited должно быть массивом");
@@ -1151,8 +1192,9 @@ export function isGraphFrame(frame: Frame): boolean {
  * внутри viewBox 0..100, ячейки вершин поверх; петля — явная дуга снаружи
  * вершины; у directed ребро обрезается у ячейки цели, чтобы стрелка не
  * пряталась под ней), ячейки вершин поверх; активная вершина — класс
- * active, вершины пути рекурсии — on-path, посещённые — visited с номером
+ * active, вершины пути режима — on-path, посещённые — visited с номером
  * позиции. Проверяемое ребро подсвечивается состоянием из edgeCheck.
+ * В bfs рядом с холстом — очередь и расстояния, в финале — кратчайший путь.
  * Рядом — оба представления: список и матрица смежности. Кадр
  * самодостаточен — рисуется заново целиком на каждом кадре.
  */
@@ -1170,13 +1212,14 @@ function renderGraph(snap: GraphSnapshot, containerEl: HTMLElement): void {
   mode.className = "graph-mode";
   // Старт показывается, только если он существует: в кадре cycles на пустом
   // графе снимок несёт start = -1 (стартовой вершины нет — сканировать
-  // нечего), и «старт: -1» вводил бы в заблуждение.
+  // нечего), и «старт: -1» вводил бы в заблуждение. Цель — только bfs.
   const startNote = snap.start >= 0 ? ` · старт: ${snap.start}` : "";
-  mode.textContent = `Режим: ${snap.mode} · граф ${snap.directed ? "ориентированный" : "неориентированный"}${startNote}`;
+  const targetNote = snap.mode === "bfs" && snap.target >= 0 ? ` · цель: ${snap.target}` : "";
+  mode.textContent = `Режим: ${snap.mode} · граф ${snap.directed ? "ориентированный" : "неориентированный"}${startNote}${targetNote}`;
   wrap.appendChild(mode);
 
-  // Итог Run (режим cycles: «циклов нет»): строка результата, когда шаг
-  // его несёт; сырой итог остаётся в data-result для тестов и клиентов.
+  // Итог Run (bfs: путь/«пути нет»; cycles: «циклов нет»): строка результата,
+  // когда шаг её несёт; сырой итог остаётся в data-result для тестов и клиентов.
   if (snap.result !== "") {
     const result = document.createElement("div");
     result.className = "graph-result";
@@ -1185,11 +1228,43 @@ function renderGraph(snap: GraphSnapshot, containerEl: HTMLElement): void {
     wrap.appendChild(result);
   }
 
+  // Восстановленный кратчайший путь bfs: вершины уже подсвечены on-path
+  // на холсте, строка называет путь явно.
+  if (snap.mode === "bfs" && snap.path.length > 0) {
+    const path = document.createElement("div");
+    path.className = "graph-path";
+    path.textContent = `Кратчайший путь: ${snap.path.join(" → ")}`;
+    wrap.appendChild(path);
+  }
+
   if (snap.edgeCheck !== null) {
     const edge = document.createElement("div");
     edge.className = "graph-edge-check";
-    edge.textContent = `Проверка ребра: ${snap.edgeCheck.from}→${snap.edgeCheck.to} — ${GRAPH_EDGE_STATE_LABELS[snap.edgeCheck.state]}`;
+    edge.textContent = `Проверка ребра: ${snap.edgeCheck.from}→${snap.edgeCheck.to} — ${graphEdgeStateLabel(snap.mode, snap.edgeCheck.state)}`;
     wrap.appendChild(edge);
+  }
+
+  // Состояние BFS: очередь FIFO и расстояния от старта по вершинам.
+  if (snap.mode === "bfs") {
+    const queue = document.createElement("div");
+    queue.className = "graph-queue";
+    queue.textContent = snap.queue.length > 0 ? `Очередь: ${snap.queue.join(" → ")}` : "Очередь: пуста";
+    wrap.appendChild(queue);
+
+    const dist = document.createElement("div");
+    dist.className = "graph-dist";
+    const distLabel = document.createElement("span");
+    distLabel.textContent = "Расстояния:";
+    dist.appendChild(distLabel);
+    snap.dist.forEach((d, v) => {
+      const item = document.createElement("span");
+      item.className = "graph-dist-item";
+      item.dataset.vertex = String(v);
+      item.dataset.dist = String(d);
+      item.textContent = `${v}: ${d}`;
+      dist.appendChild(item);
+    });
+    wrap.appendChild(dist);
   }
 
   wrap.appendChild(graphCanvas(snap));
@@ -1203,11 +1278,11 @@ function renderGraph(snap: GraphSnapshot, containerEl: HTMLElement): void {
   containerEl.replaceChildren(wrap);
 }
 
-/** Человекочитаемая подпись состояния проверки ребра. */
-const GRAPH_EDGE_STATE_LABELS: Record<GraphEdgeCheck["state"], string> = {
-  discover: "вершина не посещена — углубляемся",
-  skip: "вершина уже посещена — пропускаем",
-};
+/** Человекочитаемая подпись состояния проверки ребра по режиму обхода. */
+function graphEdgeStateLabel(mode: string, state: GraphEdgeCheck["state"]): string {
+  if (state === "skip") return "вершина уже посещена — пропускаем";
+  return mode === "bfs" ? "вершина не посещена — ставим в очередь" : "вершина не посещена — углубляемся";
+}
 
 /**
  * Холст графа: SVG-рёбра и ячейки вершин на круговой раскладке.
@@ -1447,6 +1522,10 @@ function graphCanvas(snap: GraphSnapshot): HTMLElement {
     if (visit !== undefined) {
       cell.classList.add("visited");
       cell.dataset.visitedPosition = String(visit.position);
+    }
+    // Расстояние BFS — на самой ячейке (в bfs dist согласован с вершинами).
+    if (snap.mode === "bfs") {
+      cell.dataset.dist = String(snap.dist[v.id]);
     }
     canvas.appendChild(cell);
   }

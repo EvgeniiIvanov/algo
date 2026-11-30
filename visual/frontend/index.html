@@ -25,7 +25,7 @@
             <option value="tree-traversal">Обход бинарного дерева</option>
             <option value="bst">Бинарное дерево поиска (BST)</option>
             <option value="trie">Префиксное дерево (Trie)</option>
-            <option value="graph">Граф: рекурсивный DFS</option>
+            <option value="graph">Граф: DFS и BFS</option>
             <option value="bubble-sort">Сортировка пузырьком</option>
             <option value="selection-sort">Сортировка выбором</option>
             <option value="insertion-sort">Сортировка вставками</option>
@@ -178,11 +178,16 @@ insert кот</textarea>
             Режим
             <select id="graph-mode">
               <option value="dfs">DFS (в глубину)</option>
+              <option value="bfs">BFS (в ширину)</option>
             </select>
           </label>
           <label>
             Стартовая вершина
             <input id="graph-start" type="text" value="0" />
+          </label>
+          <label id="graph-target-field" hidden>
+            Целевая вершина (необязательно; пусто — только обход и расстояния)
+            <input id="graph-target" type="text" value="" />
           </label>
         </div>
         <button id="run" type="button">Запустить</button>

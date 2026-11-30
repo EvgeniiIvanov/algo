@@ -144,6 +144,19 @@ describe("parseGraphScenario", () => {
     ).toThrow("target принимается только в режиме bfs");
   });
 
+  it("bfs target: синтаксис и диапазон зеркалят сервер", () => {
+    expect(parseGraphScenario(fields({ mode: "bfs", target: "3" })).target).toBe(3);
+    expect(() => parseGraphScenario(fields({ mode: "bfs", target: "три" }))).toThrow(
+      "не удалось разобрать",
+    );
+    expect(() => parseGraphScenario(fields({ mode: "bfs", target: "4" }))).toThrow(
+      "target 4 вне диапазона вершин 0..3",
+    );
+    expect(() => parseGraphScenario(fields({ mode: "bfs", target: "-1" }))).toThrow(
+      "вне диапазона вершин",
+    );
+  });
+
   it("cycles не принимает start", () => {
     expect(() => parseGraphScenario(fields({ mode: "cycles", start: "0" }))).toThrow(
       "start не принимается в режиме cycles",
@@ -207,6 +220,13 @@ describe("buildGraphRunURL", () => {
     );
     expect(url).toBe(
       "/api/run/graph?vertices=4&edges=0+1%0A0+2%0A1+3%0A2+3&directed=true&mode=bfs&start=0&target=3",
+    );
+  });
+
+  it("bfs без target — URL без параметра target", () => {
+    const url = buildGraphRunURL(parseGraphScenario(fields({ mode: "bfs" })));
+    expect(url).toBe(
+      "/api/run/graph?vertices=4&edges=0+1%0A0+2%0A1+3%0A2+3&directed=false&mode=bfs&start=0",
     );
   });
 
