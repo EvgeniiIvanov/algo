@@ -26,6 +26,8 @@ import (
 var graphEdgeStates = map[string]bool{
 	render.GraphEdgeDiscover: true,
 	render.GraphEdgeSkip:     true,
+	render.GraphEdgeCycle:    true,
+	render.GraphEdgeParent:   true,
 }
 
 // doRunGraph — запрос Run графа с готовыми query-параметрами.
@@ -106,7 +108,7 @@ func assertGraphFrame(t *testing.T, f frame.Frame, n int, mode string) {
 
 	// Все поля снимка присутствуют в проволочной форме: null тоже контракт.
 	for _, key := range []string{"mode", "directed", "start", "target", "vertices", "edges",
-		"adjacencyList", "matrix", "active", "path", "queue", "dist", "visited", "edgeCheck", "operation", "result"} {
+		"adjacencyList", "matrix", "active", "path", "queue", "dist", "visited", "edgeCheck", "colors", "witness", "operation", "result"} {
 		if _, has := data[key]; !has {
 			t.Fatalf("кадр шага %d: в снимке нет поля %q", f.Step, key)
 		}
@@ -282,6 +284,45 @@ func assertGraphFrame(t *testing.T, f frame.Frame, n int, mode string) {
 			t.Fatalf("кадр шага %d: edgeCheck.state = %q вне закрытого множества", f.Step, state)
 		}
 	}
+
+	// Раскраска вершин: в cycles — по цвету на каждую вершину снимка из
+	// закрытого множества; вне cycles — обязательно пустой массив.
+	rawColors, ok := data["colors"].([]any)
+	if !ok {
+		t.Fatalf("кадр шага %d: colors не массив: %#v", f.Step, data["colors"])
+	}
+	if mode == render.GraphModeCycles {
+		if len(rawColors) != n {
+			t.Fatalf("кадр шага %d: colors длины %d, ожидается %d", f.Step, len(rawColors), n)
+		}
+		for v, c := range rawColors {
+			color, _ := c.(string)
+			if color != "white" && color != "gray" && color != "black" {
+				t.Fatalf("кадр шага %d: цвет вершины %d = %q вне множества white/gray/black", f.Step, v, color)
+			}
+		}
+	} else if len(rawColors) != 0 {
+		t.Fatalf("кадр шага %d: colors вне cycles должны быть пусты: %v", f.Step, rawColors)
+	}
+
+	// Свидетель цикла: null или ребро {from, to} между вершинами снимка;
+	// только в режиме cycles.
+	witness := data["witness"]
+	if witness != nil {
+		w, ok := witness.(map[string]any)
+		if !ok {
+			t.Fatalf("кадр шага %d: witness не объект: %#v", f.Step, witness)
+		}
+		for _, field := range []string{"from", "to"} {
+			id := int(w[field].(float64))
+			if id < 0 || id >= n {
+				t.Fatalf("кадр шага %d: witness.%s = %d вне диапазона 0..%d", f.Step, field, id, n-1)
+			}
+		}
+		if mode != render.GraphModeCycles {
+			t.Fatalf("кадр шага %d: witness = %#v вне режима cycles", f.Step, witness)
+		}
+	}
 }
 
 // graphEdgeCheckOf — edgeCheck кадра или nil.
@@ -377,6 +418,33 @@ func graphVisitedOf(t *testing.T, f frame.Frame) []int {
 		out[i] = int(v.(map[string]any)["vertex"].(float64))
 	}
 	return out
+}
+
+// graphColorsOf — раскраска вершин кадра в порядке номеров.
+func graphColorsOf(t *testing.T, f frame.Frame) []string {
+	t.Helper()
+
+	raw, ok := graphData(t, f)["colors"].([]any)
+	if !ok {
+		t.Fatalf("кадр шага %d: colors не массив: %#v", f.Step, graphData(t, f)["colors"])
+	}
+	out := make([]string, len(raw))
+	for i, c := range raw {
+		out[i] = c.(string)
+	}
+	return out
+}
+
+// graphWitnessOf — свидетель цикла кадра: nil или пара {from, to}.
+func graphWitnessOf(t *testing.T, f frame.Frame) (from, to int, ok bool) {
+	t.Helper()
+
+	raw := graphData(t, f)["witness"]
+	if raw == nil {
+		return 0, 0, false
+	}
+	w := raw.(map[string]any)
+	return int(w["from"].(float64)), int(w["to"].(float64)), true
 }
 
 // graphExplanationHas — у кадра проверяется содержимое пояснения.
@@ -851,8 +919,8 @@ func TestRunGraphBFSMatchesDirectRenderer(t *testing.T) {
 }
 
 // TestRunGraphCyclesEmptyGraphSSE — cycles на пустом графе (0 вершин) —
-// валидный Run (AC тикета): единственный кадр kind="graph" с итогом
-// «циклов нет», а не отклонение входа. Непустой поиск циклов — тикет 48.
+// валидный Run (AC тикета): исходный кадр и итоговый кадр «циклов нет»,
+// а не отклонение входа.
 func TestRunGraphCyclesEmptyGraphSSE(t *testing.T) {
 	params := url.Values{
 		"vertices": {"0"},
@@ -861,26 +929,24 @@ func TestRunGraphCyclesEmptyGraphSSE(t *testing.T) {
 		"mode":     {"cycles"},
 	}
 	frames := doRunGraphSSE(t, params)
-	if len(frames) != 1 {
-		t.Fatalf("кадров = %d, ожидается 1 (кадр с итогом)", len(frames))
+	assertGraphFrames(t, frames, 0, render.GraphModeCycles)
+	if len(frames) != 2 {
+		t.Fatalf("кадров = %d, ожидается 2 (исходный + итог: верхняя граница 2V+2E+2)", len(frames))
 	}
-	f := frames[0]
-	if f.Kind != frame.KindGraph {
-		t.Fatalf("kind = %q, ожидается %q", f.Kind, frame.KindGraph)
-	}
-	if f.Step != 1 {
-		t.Fatalf("step = %d, ожидается 1", f.Step)
-	}
-	data := graphData(t, f)
+
+	start := frames[0]
+	data := graphData(t, start)
 	if mode, _ := data["mode"].(string); mode != render.GraphModeCycles {
 		t.Fatalf("mode = %q, ожидается %q", mode, render.GraphModeCycles)
 	}
-	if result, _ := data["result"].(string); result != "циклов нет" {
-		t.Fatalf("result = %q, ожидается «циклов нет»", result)
+	if got := int(data["start"].(float64)); got != -1 {
+		t.Fatalf("стартовый кадр: start = %d, ожидается -1 (стартовой вершины нет)", got)
 	}
-	graphExplanationHas(t, f, "циклов нет")
+	if result := graphResultOf(t, start); result != "" {
+		t.Fatalf("стартовый кадр: result = %q, ожидается пустой", result)
+	}
 	// Пустой снимок честно пуст во всех полях топологии и хода.
-	for _, field := range []string{"vertices", "edges", "adjacencyList", "matrix", "path", "queue", "dist", "visited"} {
+	for _, field := range []string{"vertices", "edges", "adjacencyList", "matrix", "path", "queue", "dist", "visited", "colors"} {
 		got, ok := data[field].([]any)
 		if !ok || len(got) != 0 {
 			t.Fatalf("кадр cycles на пустом графе: поле %s = %#v, ожидается пустой массив", field, data[field])
@@ -889,15 +955,19 @@ func TestRunGraphCyclesEmptyGraphSSE(t *testing.T) {
 	if got := int(data["active"].(float64)); got != -1 {
 		t.Fatalf("active = %d, ожидается -1 (хода нет)", got)
 	}
-	if got := int(data["start"].(float64)); got != -1 {
-		t.Fatalf("start = %d, ожидается -1 (стартовой вершины нет)", got)
+	if _, _, _, isNull := graphEdgeCheckOf(t, start); !isNull {
+		t.Fatalf("стартовый кадр: edgeCheck не null")
 	}
-	if got := int(data["target"].(float64)); got != -1 {
-		t.Fatalf("target = %d, ожидается -1 (цели нет)", got)
+	graphExplanationHas(t, start, "Поиск циклов", "вершин 0")
+
+	last := frames[1]
+	if result := graphResultOf(t, last); result != "циклов нет" {
+		t.Fatalf("итоговый кадр: result = %q, ожидается «циклов нет»", result)
 	}
-	if _, _, _, isNull := graphEdgeCheckOf(t, f); !isNull {
-		t.Fatalf("кадр cycles на пустом графе: edgeCheck не null")
+	if _, _, ok := graphWitnessOf(t, last); ok {
+		t.Fatalf("итоговый кадр: witness задан, ожидается null")
 	}
+	graphExplanationHas(t, last, "циклов нет")
 }
 
 // TestRunGraphBlankTargetMeansAbsent — target из одних пробелов — параметр
@@ -1040,7 +1110,6 @@ func TestRunGraphValidation(t *testing.T) {
 		{"cycles с target", map[string]string{"mode": "cycles", "target": "0"}, []string{"start"}, "target принимается только в режиме bfs"},
 		{"cycles со start и target", map[string]string{"mode": "cycles", "target": "0"}, nil, "start не принимается в режиме cycles"},
 		{"start из пробелов", map[string]string{"start": "   "}, nil, "start обязателен"},
-		{"cycles с target из пробелов", map[string]string{"mode": "cycles", "target": "   "}, []string{"start"}, "не реализован"},
 		{"dfs на пустом графе", map[string]string{"vertices": "0", "edges": "", "start": "0"}, nil, "граф без вершин"},
 		{"bfs на пустом графе", map[string]string{"mode": "bfs", "vertices": "0", "edges": "", "start": "0"}, nil, "граф без вершин"},
 		{"больше 100 рёбер", map[string]string{"vertices": "20", "edges": manyEdges.String()}, nil, "не более 100 рёбер"},
@@ -1067,11 +1136,264 @@ func TestRunGraphValidation(t *testing.T) {
 	})
 }
 
-// TestRunGraphUnimplementedCycles — непустой cycles — известный режим
-// маршрута с валидными параметрами, его Run — тикет 48: отклонение до SSE
-// с понятным сообщением, а не молчаливый прогон под видом dfs/bfs.
-func TestRunGraphUnimplementedCycles(t *testing.T) {
-	params := graphParams(map[string]string{"mode": "cycles"})
-	params.Del("start")
-	assertRejectedBeforeSSE(t, doRunGraph(t, params), "не реализован", "cycles")
+// TestRunGraphCyclesDirectedSSE — directed-цикл: свидетель — обратное ребро
+// в серую вершину; в финальном кадре witness и edgeCheck несут одно и то же
+// ребро в одной ориентации.
+func TestRunGraphCyclesDirectedSSE(t *testing.T) {
+	params := url.Values{
+		"vertices": {"3"},
+		"edges":    {"0 1\n1 2\n2 0"},
+		"directed": {"true"},
+		"mode":     {"cycles"},
+	}
+	frames := doRunGraphSSE(t, params)
+	assertGraphFrames(t, frames, 3, render.GraphModeCycles)
+	// 1 старт + вход/проверка 0, вход/проверка 1, вход/проверка 2,
+	// выходы 2, 1, 0 и итог «цикл найден»:
+	// 1 + 3 Enter + 3 Inspect + 3 Exit + 1 Found = 11.
+	if len(frames) != 11 {
+		t.Fatalf("кадров = %d, ожидается 11", len(frames))
+	}
+
+	// Стартовый кадр: все вершины белые, старта нет, свидетеля нет.
+	start := frames[0]
+	if got, want := graphColorsOf(t, start), []string{"white", "white", "white"}; !equalGraphStrings(got, want) {
+		t.Fatalf("стартовый кадр: colors = %v, ожидается %v", got, want)
+	}
+	if got := int(graphData(t, start)["start"].(float64)); got != -1 {
+		t.Fatalf("стартовый кадр: start = %d, ожидается -1", got)
+	}
+
+	// Вход в 0 — серая вершина на пути рекурсии.
+	if got := graphColorsOf(t, frames[1])[0]; got != "gray" {
+		t.Fatalf("кадр шага 2: цвет 0 = %q, ожидается gray", got)
+	}
+	// Проверка обратного ребра 2→0 — состояние cycle.
+	assertGraphEdgeCheck(t, frames[6], 2, 0, render.GraphEdgeCycle)
+	graphExplanationHas(t, frames[6], "обратное ребро", "цикл")
+
+	// Финальный кадр: свидетель {2, 0}, edgeCheck — то же ребро и ориентация.
+	last := frames[len(frames)-1]
+	if from, to, ok := graphWitnessOf(t, last); !ok || from != 2 || to != 0 {
+		t.Fatalf("финальный кадр: witness = {%d, %d}, %v, ожидается {2, 0}", from, to, ok)
+	}
+	assertGraphEdgeCheck(t, last, 2, 0, render.GraphEdgeCycle)
+	if got, want := graphResultOf(t, last), "цикл: ребро 2→0"; got != want {
+		t.Fatalf("финальный кадр: result = %q, ожидается %q", got, want)
+	}
+	graphExplanationHas(t, last, "2→0", "серую вершину 0", "той же ориентации")
+}
+
+// TestRunGraphCyclesUndirectedParentSSE — undirected-дерево: рёбра к родителю
+// проверяются состоянием parent, циклов нет.
+func TestRunGraphCyclesUndirectedParentSSE(t *testing.T) {
+	params := url.Values{
+		"vertices": {"3"},
+		"edges":    {"0 1\n1 2"},
+		"directed": {"false"},
+		"mode":     {"cycles"},
+	}
+	frames := doRunGraphSSE(t, params)
+	assertGraphFrames(t, frames, 3, render.GraphModeCycles)
+
+	// Проверки 1→0 и 2→1 — рёбра к родителю, не цикл.
+	foundParent := false
+	for _, f := range frames {
+		from, to, state, isNull := graphEdgeCheckOf(t, f)
+		if !isNull && state == render.GraphEdgeParent {
+			foundParent = true
+			fromParent := (from == 1 && to == 0) || (from == 2 && to == 1)
+			if !fromParent {
+				t.Fatalf("кадр шага %d: parent-ребро %d→%d не является ребром к родителю", f.Step, from, to)
+			}
+		}
+	}
+	if !foundParent {
+		t.Fatalf("не найдено ни одного ребра к родителю с состоянием parent")
+	}
+	last := frames[len(frames)-1]
+	if _, _, ok := graphWitnessOf(t, last); ok {
+		t.Fatalf("финальный кадр: witness задан, ожидается null (циклов нет)")
+	}
+	if got, want := graphResultOf(t, last), "циклов нет"; got != want {
+		t.Fatalf("финальный кадр: result = %q, ожидается %q", got, want)
+	}
+}
+
+// TestRunGraphCyclesLateComponentSSE — цикл в компоненте, просматриваемой
+// после первой при переборе корней по возрастанию ID, находится
+// сканированием всех компонент.
+func TestRunGraphCyclesLateComponentSSE(t *testing.T) {
+	params := url.Values{
+		"vertices": {"6"},
+		"edges":    {"0 1\n2 3\n3 4\n4 2"},
+		"directed": {"true"},
+		"mode":     {"cycles"},
+	}
+	frames := doRunGraphSSE(t, params)
+	assertGraphFrames(t, frames, 6, render.GraphModeCycles)
+
+	last := frames[len(frames)-1]
+	if from, to, ok := graphWitnessOf(t, last); !ok || from != 4 || to != 2 {
+		t.Fatalf("финальный кадр: witness = {%d, %d}, %v, ожидается {4, 2}", from, to, ok)
+	}
+	if got, want := graphResultOf(t, last), "цикл: ребро 4→2"; got != want {
+		t.Fatalf("финальный кадр: result = %q, ожидается %q", got, want)
+	}
+	// Первая компонента ациклична: в её кадрах цвет вершины 2 остаётся белым,
+	// пока сканирование не дошло до неё.
+	for i := 1; i <= 4 && i < len(frames); i++ {
+		if color := graphColorsOf(t, frames[i])[2]; color != "white" {
+			t.Fatalf("кадр шага %d: вершина 2 уже %q до просмотра её компоненты", frames[i].Step, color)
+		}
+	}
+}
+
+// TestRunGraphCyclesSelfLoopSSE — петля — цикл в обоих режимах.
+func TestRunGraphCyclesSelfLoopSSE(t *testing.T) {
+	for _, directed := range []string{"true", "false"} {
+		params := url.Values{
+			"vertices": {"1"},
+			"edges":    {"0 0"},
+			"directed": {directed},
+			"mode":     {"cycles"},
+		}
+		frames := doRunGraphSSE(t, params)
+		assertGraphFrames(t, frames, 1, render.GraphModeCycles)
+		last := frames[len(frames)-1]
+		if from, to, ok := graphWitnessOf(t, last); !ok || from != 0 || to != 0 {
+			t.Fatalf("directed=%s: witness = {%d, %d}, %v, ожидается {0, 0}", directed, from, to, ok)
+		}
+	}
+}
+
+// TestRunGraphCyclesNoCycleDisconnectedSSE — нет циклов в графе с несколькими
+// ацикличными компонентами и изолированной вершиной: все компоненты
+// просмотрены, итог «циклов нет».
+func TestRunGraphCyclesNoCycleDisconnectedSSE(t *testing.T) {
+	params := url.Values{
+		"vertices": {"5"},
+		"edges":    {"0 1\n2 3"},
+		"directed": {"false"},
+		"mode":     {"cycles"},
+	}
+	frames := doRunGraphSSE(t, params)
+	assertGraphFrames(t, frames, 5, render.GraphModeCycles)
+
+	last := frames[len(frames)-1]
+	if _, _, ok := graphWitnessOf(t, last); ok {
+		t.Fatalf("финальный кадр: witness задан, ожидается null")
+	}
+	if got, want := graphResultOf(t, last), "циклов нет"; got != want {
+		t.Fatalf("финальный кадр: result = %q, ожидается %q", got, want)
+	}
+	// Все вершины, включая изолированную 4, посещены сканированием.
+	if got, want := graphColorsOf(t, last), []string{"black", "black", "black", "black", "black"}; !equalGraphStrings(got, want) {
+		t.Fatalf("финальный кадр: colors = %v, ожидается %v", got, want)
+	}
+}
+
+// TestRunGraphCyclesFrameCountBoundSSE — поток cycles на предельном входе
+// (20 вершин, 100 рёбер, ацикличный directed-граф) не превышает 2V+2E+2.
+func TestRunGraphCyclesFrameCountBoundSSE(t *testing.T) {
+	frames := doRunGraphSSE(t, graphParams(map[string]string{
+		"vertices": "20",
+		"edges":    graphDenseEdges100(t),
+		"directed": "true",
+		"mode":     "cycles",
+		"start":    "",
+	}))
+	assertGraphFrames(t, frames, 20, render.GraphModeCycles)
+	if bound := 2*20 + 2*100 + 2; len(frames) > bound {
+		t.Fatalf("кадров %d выше верхней границы потока %d", len(frames), bound)
+	}
+	if got, want := graphResultOf(t, frames[len(frames)-1]), "циклов нет"; got != want {
+		t.Fatalf("финальный кадр: result = %q, ожидается %q", got, want)
+	}
+}
+
+// TestRunGraphCyclesUndirectedFrameCountBoundSSE — undirected-граф на
+// визуальном лимите (20 вершин, 100 уникальных рёбер): поток cycles не
+// превышает 2V+2E+2 = 242 кадра. Плотный граф цикличен, поэтому поиск
+// останавливается на первом свидетеле — тест фиксирует границу потока,
+// а не полный проход по всем 2E элементам смежности.
+func TestRunGraphCyclesUndirectedFrameCountBoundSSE(t *testing.T) {
+	frames := doRunGraphSSE(t, graphParams(map[string]string{
+		"vertices": "20",
+		"edges":    graphDenseEdges100(t),
+		"directed": "false",
+		"mode":     "cycles",
+		"start":    "",
+	}))
+	assertGraphFrames(t, frames, 20, render.GraphModeCycles)
+	if bound := 2*20 + 2*100 + 2; len(frames) > bound {
+		t.Fatalf("кадров %d выше верхней границы потока %d", len(frames), bound)
+	}
+	last := frames[len(frames)-1]
+	if _, _, ok := graphWitnessOf(t, last); !ok {
+		t.Fatalf("финальный кадр: witness не задан, ожидался цикл в плотном графе")
+	}
+}
+
+// TestRunGraphCyclesBlankStartTargetAccepted — пустые/пробельные start и target
+// в cycles считаются незаданными (зеркально с фронтендом): Run проходит.
+func TestRunGraphCyclesBlankStartTargetAccepted(t *testing.T) {
+	params := url.Values{
+		"vertices": {"3"},
+		"edges":    {"0 1\n1 2"},
+		"directed": {"false"},
+		"mode":     {"cycles"},
+		"start":    {"   "},
+		"target":   {"   "},
+	}
+	frames := doRunGraphSSE(t, params)
+	assertGraphFrames(t, frames, 3, render.GraphModeCycles)
+	if got, want := graphResultOf(t, frames[len(frames)-1]), "циклов нет"; got != want {
+		t.Fatalf("финальный кадр: result = %q, ожидается %q", got, want)
+	}
+}
+
+// TestRunGraphCyclesMatchesDirectRenderer — кадры эндпоинта совпадают с
+// кадрами рендерера напрямую (directed-цикл через компоненту после первой).
+func TestRunGraphCyclesMatchesDirectRenderer(t *testing.T) {
+	edges := []graphs.Edge{
+		{U: 0, V: 1},
+		{U: 2, V: 3},
+		{U: 3, V: 4},
+		{U: 4, V: 2},
+	}
+	params := url.Values{
+		"vertices": {"6"},
+		"edges":    {"0 1\n2 3\n3 4\n4 2"},
+		"directed": {"true"},
+		"mode":     {"cycles"},
+	}
+	frames := doRunGraphSSE(t, params)
+	want, err := render.GraphCyclesFrames(6, edges, true)
+	if err != nil {
+		t.Fatalf("GraphCyclesFrames неожиданная ошибка: %v", err)
+	}
+	if len(frames) != len(want) {
+		t.Fatalf("кадров = %d, рендерер даёт %d", len(frames), len(want))
+	}
+	for i := range want {
+		aw, _ := json.Marshal(toWire(t, frames[i]))
+		bw, _ := json.Marshal(toWire(t, want[i]))
+		if !bytes.Equal(aw, bw) {
+			t.Errorf("кадр %d отличается: эндпоинт %s, рендерер %s", i, aw, bw)
+		}
+	}
+}
+
+// equalGraphStrings — поэлементное равенство строковых слайсов.
+func equalGraphStrings(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
 }

@@ -1,9 +1,10 @@
-// Frame Renderer графа: события DFS и BFS → кадры kind="graph"
+// Frame Renderer графа: события DFS, BFS и поиска циклов → кадры kind="graph"
 // (ADR-0001 + ADR-0002). Каждый кадр — полный самодостаточный снимок:
 // вся топология (вершины 0..n-1, рёбра, флаг directed), оба представления
 // (список и матрица смежности), круговая раскладка вершин, активная вершина,
-// состояние режима (dfs — путь рекурсии; bfs — очередь, расстояния, путь),
-// посещённые вершины с порядком, проверяемое ребро и пояснение на русском.
+// состояние режима (dfs — путь рекурсии; bfs — очередь, расстояния, путь;
+// cycles — раскраска вершин и свидетель цикла), посещённые вершины с
+// порядком, проверяемое ребро и пояснение на русском.
 // Рендерер не заглядывает во внутренности Graph: топология собирается из
 // входа и публичного API, состояние хода восстанавливается из событий.
 package render
@@ -18,19 +19,24 @@ import (
 )
 
 // Режимы маршрута /api/run/graph — общие для маршрута, снимка и фронтенда.
-// Реализованы dfs и bfs; cycles — тикет 48 (пока только пустой граф).
 const (
 	GraphModeDFS    = "dfs"
 	GraphModeBFS    = "bfs"
 	GraphModeCycles = "cycles"
 )
 
-// Состояние проверки ребра в кадре обхода — закрытое множество: сосед не
-// посещён (dfs — рекурсивный спуск, bfs — постановка в очередь следующим
-// событием) или уже посещён (ребро пропускается).
+// Состояние проверки ребра в кадре — закрытое множество:
+//   - discover — сосед не посещён (dfs/cycles — рекурсивный спуск, bfs —
+//     постановка в очередь следующим событием);
+//   - skip — сосед уже посещён/завершён, циклом ребро не является;
+//   - cycle — ребро цикличное: directed — обратное ребро в серую вершину,
+//     undirected — ребро к посещённой вершине, не являющейся родителем;
+//   - parent — undirected: ребро к родителю в дереве обхода, не цикл.
 const (
 	GraphEdgeDiscover = "discover"
 	GraphEdgeSkip     = "skip"
+	GraphEdgeCycle    = "cycle"
+	GraphEdgeParent   = "parent"
 )
 
 // GraphVertexData — одна вершина снимка: идентификатор 0..n-1 и
@@ -67,8 +73,8 @@ type GraphEdgeCheck struct {
 // GraphSnapshot — снимок графа в кадре kind="graph". Самодостаточен
 // (ADR-0002): полная топология и оба представления копируются в каждый
 // кадр; преподаваемое состояние — активная вершина, состояние режима
-// (путь рекурсии dfs / очередь и расстояния bfs), посещённые вершины
-// и проверяемое ребро.
+// (путь рекурсии dfs, очередь и расстояния bfs, раскраска и свидетель
+// cycles), посещённые вершины и проверяемое ребро.
 type GraphSnapshot struct {
 	Mode          string            `json:"mode"`          // режим маршрута: "dfs", "bfs" или "cycles"
 	Directed      bool              `json:"directed"`      // ориентированный ли граф
@@ -79,13 +85,15 @@ type GraphSnapshot struct {
 	AdjacencyList [][]int           `json:"adjacencyList"` // список смежности: соседи по возрастанию; не nil
 	Matrix        [][]int           `json:"matrix"`        // матрица смежности V×V; не nil
 	Active        int               `json:"active"`        // активная вершина шага; -1 — стартовый кадр
-	Path          []int             `json:"path"`          // путь режима: рекурсии в dfs, восстановленный кратчайший путь в bfs; не nil
+	Path          []int             `json:"path"`          // путь режима: рекурсии в dfs/cycles, восстановленный кратчайший путь в bfs; не nil
 	Queue         []int             `json:"queue"`         // очередь BFS в порядке FIFO; не nil; в dfs/cycles — []
 	Dist          []int             `json:"dist"`          // расстояния BFS по вершинам (-1 — не достигнута); в dfs/cycles — []
 	Visited       []GraphVisit      `json:"visited"`       // посещённые вершины с порядковыми номерами, с 1; не nil
 	EdgeCheck     *GraphEdgeCheck   `json:"edgeCheck"`     // ребро шага; nil — шаг без проверки ребра: JSON null
+	Colors        []string          `json:"colors"`        // раскраска вершин cycles ("white"/"gray"/"black"); вне cycles — []
+	Witness       *GraphEdgeData    `json:"witness"`       // найденное цикличное ребро в ориентации проверки; nil — цикла нет/вне cycles
 	Operation     string            `json:"operation"`     // имя шага ("вход в 0", "ребро 0→1"); пусто — стартовый кадр
-	Result        string            `json:"result"`        // итог Run (bfs: путь/«пути нет»; cycles: «циклов нет»); пусто — у шага нет итога
+	Result        string            `json:"result"`        // итог Run (bfs: путь/«пути нет»; cycles: найденный цикл/«циклов нет»); пусто — у шага нет итога
 }
 
 // GraphDFSRun — Frame Renderer рекурсивного DFS: строит граф из входа
@@ -176,27 +184,45 @@ func GraphBFSFrames(n int, edges []graphs.Edge, directed bool, start, target int
 	return frames, nil
 }
 
-// GraphCyclesEmptyRun — Run режима cycles на пустом графе (0 вершин):
-// сканировать нечего — единственный кадр с итогом «циклов нет» (спека:
-// cycles на пустом графе — валидный результат, а не ошибка входа).
-// Стартовой вершины нет, поэтому снимок несёт start = -1. Непустой режим
-// cycles — тикет 48: его вход маршрут отклоняет до Run.
-func GraphCyclesEmptyRun(directed bool, emit func(frame.Frame)) {
+// GraphCyclesRun — Frame Renderer поиска циклов: строит граф из входа и
+// запускает сканирование всех компонент (FindCycle) в режиме наблюдения
+// (ADR-0001). На каждое событие — кадр: исходный кадр, далее вход/проверка
+// ребра/выход и ровно один итоговый кадр (свидетель или «циклов нет»).
+// Сканирование начинается с непосещённых корней по возрастанию номеров;
+// пользовательского старта у режима нет (start снимка = -1). Валидация
+// входа и лимитов живёт в маршруте; ошибка здесь — защитный fallback
+// (отклонение библиотеки).
+func GraphCyclesRun(n int, edges []graphs.Edge, directed bool, emit func(frame.Frame)) error {
+	g, err := graphs.NewFromEdges(n, edges, directed)
+	if err != nil {
+		return fmt.Errorf("построение графа: %w", err)
+	}
+
 	r := &graphFrames{
 		mode:       GraphModeCycles,
 		directed:   directed,
 		start:      -1,
 		target:     -1,
-		vertices:   graphCircleLayout(0),
-		edges:      graphEdgeList(nil),
-		adj:        [][]int{},
-		matrix:     [][]int{},
-		active:     -1,
+		vertices:   graphCircleLayout(n),
+		edges:      graphEdgeList(edges),
+		adj:        graphAdjacencyList(g),
+		matrix:     g.ToAdjMatrix(),
+		colors:     graphCycleColors(n),
 		visitedSet: map[int]bool{},
 		emit:       emit,
 	}
-	r.result = "циклов нет"
-	r.frame(nil, "", "На пустом графе циклов нет: вершин и рёбер нет — циклу негде возникнуть.")
+	r.startFrame()
+	g.FindCycle(graphCycleEmitter{r})
+	return nil
+}
+
+// GraphCyclesFrames — все кадры поиска циклов сразу (удобно для тестов).
+func GraphCyclesFrames(n int, edges []graphs.Edge, directed bool) ([]frame.Frame, error) {
+	var frames []frame.Frame
+	if err := GraphCyclesRun(n, edges, directed, func(f frame.Frame) { frames = append(frames, f) }); err != nil {
+		return nil, err
+	}
+	return frames, nil
 }
 
 // graphCircleLayout — детерминированная круговая раскладка: вершина 0
@@ -209,6 +235,15 @@ func graphCircleLayout(n int) []GraphVertexData {
 		vs[i] = GraphVertexData{ID: i, X: math.Cos(angle), Y: math.Sin(angle)}
 	}
 	return vs
+}
+
+// graphCycleColors — начальная раскраска режима cycles: все вершины белые.
+func graphCycleColors(n int) []string {
+	colors := make([]string, n)
+	for i := range colors {
+		colors[i] = "white"
+	}
+	return colors
 }
 
 // graphEdgeList — рёбра снимка в направлении ввода; не nil при пустом входе.
@@ -252,6 +287,8 @@ type graphFrames struct {
 	order      []int             // порядок извлечения из очереди (BFS)
 	visited    []GraphVisit      // посещённые вершины с порядком
 	visitedSet map[int]bool      // visited для классификации рёбер
+	colors     []string          // раскраска вершин режима cycles; вне cycles — nil
+	witness    *GraphEdgeData    // найденное цикличное ребро; nil — цикла нет/вне cycles
 	result     string            // итог Run (bfs/cycles); пусто — у шага нет итога
 	step       int
 	emit       func(frame.Frame)
@@ -361,6 +398,131 @@ func (r *graphFrames) inspect(v, u int, visitedU bool) {
 	r.frame(&GraphEdgeCheck{From: v, To: u, State: state}, fmt.Sprintf("ребро %d→%d", v, u), explanation)
 }
 
+// graphCycleEmitter — адаптер algorithms.Emitter[graphs.CycleEvent] к сборщику
+// кадров: одно событие → одно изменение состояния и один кадр (ADR-0002).
+type graphCycleEmitter struct{ r *graphFrames }
+
+func (e graphCycleEmitter) Emit(ev graphs.CycleEvent) {
+	r := e.r
+	switch ev.Kind {
+	case graphs.CycleEnter:
+		r.cycleEnter(ev.V, ev.Color)
+	case graphs.CycleExit:
+		r.cycleExit(ev.V, ev.Color)
+	case graphs.CycleInspect:
+		r.cycleInspect(ev.V, ev.U, ev.Color, ev.Back)
+	case graphs.CycleFound:
+		r.cycleFound(ev.V, ev.U)
+	case graphs.CycleNone:
+		r.cycleNone()
+	}
+}
+
+// graphCycleColorName — имя цвета события поиска циклов для снимка кадра.
+// Неизвестное значение не маскируется под белый: оно становится "unknown",
+// чтобы ошибку было видно, а не спрятано в валидном цвете.
+func graphCycleColorName(color graphs.CycleColor) string {
+	switch color {
+	case graphs.CycleColorWhite:
+		return "white"
+	case graphs.CycleColorGray:
+		return "gray"
+	case graphs.CycleColorBlack:
+		return "black"
+	default:
+		return "unknown"
+	}
+}
+
+// setCycleColor — записать цвет вершины в раскраску снимка.
+func (r *graphFrames) setCycleColor(v int, color graphs.CycleColor) {
+	if v < 0 || v >= len(r.colors) {
+		return
+	}
+	r.colors[v] = graphCycleColorName(color)
+}
+
+// cycleEnter — вход в вершину: directed — серая (на пути рекурсии),
+// undirected — посещённая (чёрная); вершина удлиняет путь рекурсии.
+func (r *graphFrames) cycleEnter(v int, color graphs.CycleColor) {
+	r.path = append(r.path, v)
+	r.active = v
+	r.setCycleColor(v, color)
+	var explanation string
+	if r.directed {
+		explanation = fmt.Sprintf("Входим в вершину %d: красим её в серый — она на текущем пути рекурсии. Путь: %s.", v, r.pathString())
+	} else {
+		explanation = fmt.Sprintf("Входим в вершину %d: помечаем её посещённой (чёрной). Путь: %s.", v, r.pathString())
+	}
+	r.frame(nil, fmt.Sprintf("вход в %d", v), explanation)
+}
+
+// cycleExit — выход из вершины: цвет из события, путь рекурсии укорачивается.
+func (r *graphFrames) cycleExit(v int, color graphs.CycleColor) {
+	r.setCycleColor(v, color)
+	if len(r.path) > 0 && r.path[len(r.path)-1] == v {
+		r.path = r.path[:len(r.path)-1]
+	}
+	var explanation string
+	if len(r.path) > 0 {
+		r.active = r.path[len(r.path)-1]
+		explanation = fmt.Sprintf("Выходим из вершины %d: все её рёбра разобраны — возврат в вершину %d. Путь: %s.",
+			v, r.active, r.pathString())
+	} else {
+		r.active = -1
+		explanation = fmt.Sprintf("Выходим из вершины %d: все её рёбра разобраны — эта ветка обхода завершена.", v)
+	}
+	r.frame(nil, fmt.Sprintf("выход из %d", v), explanation)
+}
+
+// cycleInspect — проверка ребра v→u: классифицирует ребро (спуск, родитель,
+// посещённая/завершённая вершина, цикл) и подсвечивает его.
+func (r *graphFrames) cycleInspect(v, u int, color graphs.CycleColor, back bool) {
+	r.active = v
+	r.setCycleColor(u, color)
+	state, explanation := r.cycleEdgeState(v, u, color, back)
+	r.frame(&GraphEdgeCheck{From: v, To: u, State: state}, fmt.Sprintf("ребро %d→%d", v, u), explanation)
+}
+
+// cycleEdgeState — состояние проверенного ребра и пояснение на русском.
+func (r *graphFrames) cycleEdgeState(v, u int, color graphs.CycleColor, back bool) (string, string) {
+	if back {
+		if r.directed {
+			return GraphEdgeCycle, fmt.Sprintf("Проверяем ребро %d→%d: вершина %d серая — обратное ребро (back edge), это цикл.", v, u, u)
+		}
+		return GraphEdgeCycle, fmt.Sprintf("Проверяем ребро %d→%d: вершина %d уже посещена и не является родителем — это цикл.", v, u, u)
+	}
+	if !r.directed && color == graphs.CycleColorBlack {
+		return GraphEdgeParent, fmt.Sprintf("Проверяем ребро %d→%d: вершина %d — родитель текущей в дереве обхода; ребро к родителю циклом не считается.", v, u, u)
+	}
+	if color == graphs.CycleColorWhite {
+		return GraphEdgeDiscover, fmt.Sprintf("Проверяем ребро %d→%d: вершина %d ещё не посещена — углубляемся в неё.", v, u, u)
+	}
+	return GraphEdgeSkip, fmt.Sprintf("Проверяем ребро %d→%d: вершина %d уже завершена (чёрная) — ребро не ведёт к циклу.", v, u, u)
+}
+
+// cycleFound — итоговый кадр найденного цикла: свидетель — то же ребро
+// и в той же ориентации, что и проверка (From→To), с подсветкой.
+func (r *graphFrames) cycleFound(v, u int) {
+	r.witness = &GraphEdgeData{From: v, To: u}
+	r.active = -1
+	var explanation string
+	if r.directed {
+		explanation = fmt.Sprintf("Найден цикл: обратное ребро %d→%d ведёт в серую вершину %d. Свидетель — то же ребро и в той же ориентации, что и проверка.", v, u, u)
+	} else {
+		explanation = fmt.Sprintf("Найден цикл: ребро %d→%d ведёт в уже посещённую вершину %d, не являющуюся родителем. Свидетель — это ребро.", v, u, u)
+	}
+	r.result = fmt.Sprintf("цикл: ребро %d→%d", v, u)
+	r.frame(&GraphEdgeCheck{From: v, To: u, State: GraphEdgeCycle}, "цикл найден", explanation)
+}
+
+// cycleNone — итоговый кадр отсутствия цикла: все компоненты просмотрены.
+func (r *graphFrames) cycleNone() {
+	r.active = -1
+	r.result = "циклов нет"
+	r.frame(nil, "итог", "Все компоненты просмотрены, циклов нет: каждая вершина завершена, обратных рёбер не встретилось. Отсутствие цикла — нормальный результат, а не ошибка.")
+}
+
 // bfsResultFrame — финальный кадр BFS: очередь пуста, ход завершён.
 // С заданной целью восстанавливает кратчайший путь по предкам (недостижимая
 // цель — нормальный итог «пути нет»); без цели итог — порядок и расстояния.
@@ -400,8 +562,21 @@ func (r *graphFrames) startFrame() {
 			graphDirectedLabel(r.directed), len(r.vertices), len(r.edges), r.start, targetNote))
 		return
 	}
+	if r.mode == GraphModeCycles {
+		r.frame(nil, "", fmt.Sprintf("Поиск циклов на %s графе: вершин %d, рёбер %d. Сканирование начинается с непосещённых корней по возрастанию номеров и покрывает все компоненты; %s",
+			graphDirectedLabel(r.directed), len(r.vertices), len(r.edges), graphCycleRule(r.directed)))
+		return
+	}
 	r.frame(nil, "", fmt.Sprintf("Рекурсивный DFS на %s графе: вершин %d, рёбер %d. Старт — вершина %d; соседи перебираются по возрастанию номеров.",
 		graphDirectedLabel(r.directed), len(r.vertices), len(r.edges), r.start))
+}
+
+// graphCycleRule — правило цикла режима для пояснений.
+func graphCycleRule(directed bool) string {
+	if directed {
+		return "цикл — обратное ребро (back edge) в серую вершину (раскраска white/gray/black)."
+	}
+	return "цикл — ребро к уже посещённой вершине, не являющейся родителем; ребро к родителю циклом не считается (visited+parent)."
 }
 
 // pathString — путь режима в живой форме: «0 → 2 → 5».
@@ -470,6 +645,8 @@ func (r *graphFrames) frame(edgeCheck *GraphEdgeCheck, operation, explanation st
 			Dist:          append([]int{}, r.dist...),           // не nil: в dfs/cycles — []
 			Visited:       append([]GraphVisit{}, r.visited...), // не nil: пустой список — []
 			EdgeCheck:     edgeCheck,
+			Colors:        append([]string{}, r.colors...), // не nil: вне cycles — []
+			Witness:       r.witness,
 			Operation:     operation,
 			Result:        r.result,
 		},
