@@ -2082,6 +2082,37 @@ func TestEmbeddedBankBlock2KdDomAstAfterTrie(t *testing.T) {
 		"tree-traversals", "bst", "bst-balancing", "b-trees", "trie", "kd-dom-ast")
 }
 
+// Тест порядка блоков и модулей Блока 3 (тикет 49): block-3 идёт после
+// block-2, носит точное название из PLAN.md и начинается с модуля
+// graph-basics, в котором ровно 8 вопросов. Модули Блока 2 в него
+// попадать не должны; проверяется один представитель (kd-dom-ast).
+func TestEmbeddedBankBlock3StartsWithGraphBasics(t *testing.T) {
+	bank := embeddedBank(t)
+
+	block2Idx, _ := findBlock(t, bank, "block-2")
+	block3Idx, block3 := findBlock(t, bank, "block-3")
+
+	if block3.Title != "Блок 3. Графы + ДП" {
+		t.Errorf("название блока block-3 %q, ожидали ровно «Блок 3. Графы + ДП»", block3.Title)
+	}
+	if block3Idx <= block2Idx {
+		t.Errorf("блок block-3 (индекс %d) должен идти после block-2 (индекс %d)", block3Idx, block2Idx)
+	}
+
+	if len(block3.Modules) == 0 {
+		t.Fatal("в блоке block-3 нет модулей")
+	}
+	if got := block3.Modules[0].ID; got != "graph-basics" {
+		t.Errorf("первый модуль block-3 %q, ожидали graph-basics", got)
+	}
+	if got := len(block3.Modules[0].Questions); got != 8 {
+		t.Errorf("модуль graph-basics содержит %d вопросов, ожидали 8", got)
+	}
+	if idx := moduleIndexByID(block3.Modules, "kd-dom-ast"); idx != -1 {
+		t.Errorf("модуль kd-dom-ast из block-2 найден в block-3 (индекс %d)", idx)
+	}
+}
+
 // Регрессия тикета 39 (ревью): семантически нагруженные формулировки
 // вопросов модуля b-trees. Связь «k ключей — k + 1 потомок» обязана
 // оговаривать внутренний узел (у листа потомков нет), а вопрос о
