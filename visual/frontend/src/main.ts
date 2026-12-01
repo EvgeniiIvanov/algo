@@ -85,6 +85,7 @@ function init(): void {
   const graphDirectedEl = getElement<HTMLSelectElement>("graph-directed");
   const graphModeEl = getElement<HTMLSelectElement>("graph-mode");
   const graphStartEl = getElement<HTMLInputElement>("graph-start");
+  const graphStartFieldEl = getElement<HTMLElement>("graph-start-field");
   const graphTargetEl = getElement<HTMLInputElement>("graph-target");
   const graphTargetFieldEl = getElement<HTMLElement>("graph-target-field");
   const binarySearchInputsEl = getElement<HTMLElement>("binary-search-inputs");
@@ -108,10 +109,14 @@ function init(): void {
   const seekEl = getElement<HTMLInputElement>("seek");
   const frameLabelEl = getElement<HTMLElement>("frame-label");
 
-  // Цель существует только в bfs: поле показываем под режим, в dfs оно
-  // скрыто и его значение не уезжает в URL.
-  const syncGraphTarget = (): void => {
-    graphTargetFieldEl.hidden = graphModeEl.value !== "bfs";
+  // Старт существует только у dfs/bfs: в cycles сканирование начинается с
+  // непосещённых корней, поле скрыто и его значение не уезжает в URL.
+  // Цель существует только в bfs: поле показываем под режим, в dfs/cycles
+  // оно скрыто и его значение не уезжает в URL.
+  const syncGraphModeFields = (): void => {
+    const mode = graphModeEl.value;
+    graphStartFieldEl.hidden = mode === "cycles";
+    graphTargetFieldEl.hidden = mode !== "bfs";
   };
 
   // Показываем поля ввода под выбранный алгоритм: у каждого свой блок.
@@ -129,10 +134,10 @@ function init(): void {
     bstInputsEl.hidden = algorithm !== "bst";
     trieInputsEl.hidden = algorithm !== "trie";
     graphInputsEl.hidden = algorithm !== "graph";
-    syncGraphTarget();
+    syncGraphModeFields();
   };
   algorithmEl.addEventListener("change", syncInputs);
-  graphModeEl.addEventListener("change", syncGraphTarget);
+  graphModeEl.addEventListener("change", syncGraphModeFields);
   syncInputs();
 
   const player = createPlayer([]);
@@ -208,7 +213,7 @@ function init(): void {
           edges: graphEdgesEl.value,
           directed: graphDirectedEl.value,
           mode: graphModeEl.value,
-          start: graphStartEl.value,
+          start: graphModeEl.value === "cycles" ? "" : graphStartEl.value,
           target: graphModeEl.value === "bfs" ? graphTargetEl.value : "",
         });
         url = buildGraphRunURL(scenario);

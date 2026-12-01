@@ -23,6 +23,7 @@ import {
   KIND_TREE,
   KIND_TRIE,
   GRAPH_EDGE_STATES,
+  GRAPH_VERTEX_COLORS,
   TRIE_EDGE_STATES,
   TRIE_RESULT_VALUES,
   type ArraySnapshot,
@@ -1010,13 +1011,13 @@ function asGraphSnapshot(data: unknown): GraphSnapshot {
   if (
     typeof obj.start !== "number" ||
     !Number.isInteger(obj.start) ||
-    // -1 — кадр режима cycles на пустом графе: стартовой вершины не
-    // существует, обходу не с чего начаться (dfs/bfs на пустом графе
-    // сервер отклоняет, поэтому -1 допустим только при vertices = []).
-    !(obj.start === -1 ? obj.vertices.length === 0 : ids.has(obj.start as number))
+    // -1 — режим cycles: пользовательского старта у сканирования нет
+    // (сканирование начинается с непосещённых корней), поэтому start = -1
+    // и на непустом графе. В dfs/bfs старт обязан существовать.
+    !(obj.start === -1 ? obj.mode === "cycles" : ids.has(obj.start as number))
   ) {
     throw new Error(
-      "снимок графа: поле start должно быть идентификатором вершины (-1 — кадр cycles на пустом графе)",
+      "снимок графа: поле start должно быть идентификатором вершины (-1 только в режиме cycles)",
     );
   }
   if (!Array.isArray(obj.edges)) {
@@ -1164,6 +1165,48 @@ function asGraphSnapshot(data: unknown): GraphSnapshot {
       );
     }
   }
+  // Раскраска вершин: в cycles — по цвету на каждую вершину снимка из
+  // закрытого множества; вне cycles — обязательно пустой массив.
+  // "unknown" — валидный диагностический sentinel (сервер помечает им цвет
+  // вне white/gray/black): кадр принимается, чтобы ошибку было видно в
+  // раскраске, а не спрятано под валидным цветом. Прочие строки отвергаются.
+  if (!Array.isArray(obj.colors)) {
+    throw new Error("снимок графа: поле colors должно быть массивом");
+  }
+  if (obj.mode === "cycles") {
+    if (obj.colors.length !== obj.vertices.length) {
+      throw new Error("снимок графа: поле colors в режиме cycles должно быть длины числа вершин");
+    }
+    for (const color of obj.colors) {
+      if (typeof color !== "string" || !(GRAPH_VERTEX_COLORS as readonly string[]).includes(color)) {
+        throw new Error(
+          `снимок графа: цвет вершины — одно из ${GRAPH_VERTEX_COLORS.join(", ")}`,
+        );
+      }
+    }
+  } else if (obj.colors.length !== 0) {
+    throw new Error("снимок графа: поле colors вне режима cycles должно быть пустым");
+  }
+  // Свидетель цикла: null или ребро {from, to} между существующими
+  // вершинами; только в режиме cycles.
+  if (obj.witness !== null) {
+    if (typeof obj.witness !== "object") {
+      throw new Error("снимок графа: поле witness должно быть null или ребром {from, to}");
+    }
+    const witness = obj.witness as Record<string, unknown>;
+    for (const field of ["from", "to"] as const) {
+      if (
+        typeof witness[field] !== "number" ||
+        !Number.isInteger(witness[field]) ||
+        !ids.has(witness[field] as number)
+      ) {
+        throw new Error(`снимок графа: поле ${field} witness должно быть идентификатором вершины`);
+      }
+    }
+    if (obj.mode !== "cycles") {
+      throw new Error("снимок графа: witness принимается только в режиме cycles");
+    }
+  }
   if (typeof obj.operation !== "string") {
     throw new Error("снимок графа: поле operation должно быть строкой");
   }
@@ -1228,6 +1271,36 @@ function renderGraph(snap: GraphSnapshot, containerEl: HTMLElement): void {
     wrap.appendChild(result);
   }
 
+  // Найденное цикличное ребро: та же ориентация from→to, что у проверки
+  // (и у поля edgeCheck финального кадра).
+  if (snap.witness !== null) {
+    const witness = document.createElement("div");
+    witness.className = "graph-witness";
+    witness.textContent = `Цикличное ребро: ${snap.witness.from}→${snap.witness.to}`;
+    witness.dataset.from = String(snap.witness.from);
+    witness.dataset.to = String(snap.witness.to);
+    wrap.appendChild(witness);
+  }
+
+  // Раскраска вершин режима cycles: ячейки несут data-color, здесь — легенда.
+  if (snap.mode === "cycles") {
+    const legend = document.createElement("div");
+    legend.className = "graph-color-legend";
+    legend.textContent = snap.directed
+      ? "Цвета: белый — не посещена, серый — на пути рекурсии, чёрный — завершена."
+      : "Цвета: белая — не посещена, чёрная — посещена.";
+    wrap.appendChild(legend);
+    // Диагностический sentinel: нормальный алгоритм его не выдаёт, поэтому
+    // отдельная заметная строка, а не ещё один пункт обычной легенды.
+    if (snap.colors.includes("unknown")) {
+      const unknownNote = document.createElement("div");
+      unknownNote.className = "graph-color-unknown";
+      unknownNote.textContent =
+        "Неизвестный цвет вершины — диагностическая ошибка данных.";
+      wrap.appendChild(unknownNote);
+    }
+  }
+
   // Восстановленный кратчайший путь bfs: вершины уже подсвечены on-path
   // на холсте, строка называет путь явно.
   if (snap.mode === "bfs" && snap.path.length > 0) {
@@ -1240,7 +1313,7 @@ function renderGraph(snap: GraphSnapshot, containerEl: HTMLElement): void {
   if (snap.edgeCheck !== null) {
     const edge = document.createElement("div");
     edge.className = "graph-edge-check";
-    edge.textContent = `Проверка ребра: ${snap.edgeCheck.from}→${snap.edgeCheck.to} — ${graphEdgeStateLabel(snap.mode, snap.edgeCheck.state)}`;
+    edge.textContent = `Проверка ребра: ${snap.edgeCheck.from}→${snap.edgeCheck.to} — ${graphEdgeStateLabel(snap.mode, snap.directed, snap.edgeCheck.state)}`;
     wrap.appendChild(edge);
   }
 
@@ -1279,7 +1352,17 @@ function renderGraph(snap: GraphSnapshot, containerEl: HTMLElement): void {
 }
 
 /** Человекочитаемая подпись состояния проверки ребра по режиму обхода. */
-function graphEdgeStateLabel(mode: string, state: GraphEdgeCheck["state"]): string {
+function graphEdgeStateLabel(
+  mode: string,
+  directed: boolean,
+  state: GraphEdgeCheck["state"],
+): string {
+  if (state === "cycle") {
+    return directed
+      ? "обратное ребро в серую вершину — цикл"
+      : "вершина посещена и не родитель — цикл";
+  }
+  if (state === "parent") return "родитель — не цикл";
   if (state === "skip") return "вершина уже посещена — пропускаем";
   return mode === "bfs" ? "вершина не посещена — ставим в очередь" : "вершина не посещена — углубляемся";
 }
@@ -1493,6 +1576,16 @@ function graphCanvas(snap: GraphSnapshot): HTMLElement {
       shape.classList.add("active");
       shape.dataset.state = snap.edgeCheck.state;
     }
+    // Найденный свидетель цикла — то же ребро в ориентации проверки;
+    // подсвечивается отдельным классом в финальном кадре.
+    if (
+      snap.witness !== null &&
+      ((snap.witness.from === e.from && snap.witness.to === e.to) ||
+        (!snap.directed && snap.witness.from === e.to && snap.witness.to === e.from))
+    ) {
+      shape.classList.add("witness");
+      shape.dataset.witness = "true";
+    }
     if (snap.directed) {
       shape.setAttribute("marker-end", "url(#graph-arrow)");
     }
@@ -1506,6 +1599,12 @@ function graphCanvas(snap: GraphSnapshot): HTMLElement {
     cell.className = "cell graph-node";
     cell.dataset.id = String(v.id);
     cell.textContent = String(v.id);
+    // Раскраска вершин режима cycles: класс и data-color на каждой ячейке.
+    const color = snap.colors[v.id];
+    if (color !== undefined) {
+      cell.dataset.color = color;
+      cell.classList.add(`color-${color}`);
+    }
     // Единичная окружность кадра → проценты холста: тот же transform,
     // что у координат рёбер — ячейка стоит ровно на конце своего ребра.
     const [left, top] = graphPt(v);

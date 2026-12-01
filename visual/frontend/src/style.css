@@ -776,6 +776,55 @@ code {
   stroke: var(--accent);
 }
 
+.graph-edge.active[data-state="cycle"] {
+  stroke: #dc2626;
+}
+
+/* Найденный цикличный свидетель — заметная красная подсветка ребра. */
+.graph-edge.witness {
+  stroke: #dc2626;
+  stroke-width: 5;
+}
+
+/* Легенда раскраски вершин режима cycles и строка свидетеля. */
+.graph-color-legend,
+.graph-witness {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.graph-witness {
+  color: #dc2626;
+}
+
+.graph-node.color-white {
+  background: white;
+}
+
+.graph-node.color-gray {
+  background: #e5e7eb;
+  border-color: var(--mid);
+}
+
+.graph-node.color-black {
+  background: #dcfce7;
+  border-color: var(--found);
+}
+
+/* Диагностический sentinel: сервер пометил цвет вне white/gray/black.
+   Заметно отличается от рабочих цветов — красная пунктирная рамка. */
+.graph-node.color-unknown {
+  background: #fee2e2;
+  border-color: #dc2626;
+  border-style: dashed;
+}
+
+.graph-color-unknown {
+  font-size: 14px;
+  font-weight: 600;
+  color: #dc2626;
+}
+
 .graph-node {
   position: absolute;
   /* Центрирование и масштаб ячейки — inline transform от renderer
@@ -816,6 +865,20 @@ code {
 .graph-node.visited {
   background: #dcfce7;
   border-color: var(--found);
+}
+
+/* Диагностический sentinel сильнее подсветок состояния: неизвестная вершина
+   может оказаться активной или посещённой, но красный вид ошибки данных не
+   должен маскироваться под рабочее состояние. Селектор специфичнее
+   .graph-node.active/.visited (0,3,0 против 0,2,0), поэтому выигрывает
+   независимо от порядка правил. Тёмный текст вместо белого из .active —
+   читаемый контраст на светлом красном фоне. */
+.graph-node.color-unknown.active,
+.graph-node.color-unknown.visited {
+  background: #fee2e2;
+  border-color: #dc2626;
+  border-style: dashed;
+  color: #7f1d1d;
 }
 
 /* Номер посещения — в правом верхнем углу ячейки вершины. */

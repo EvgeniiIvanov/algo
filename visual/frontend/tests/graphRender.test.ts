@@ -5,6 +5,9 @@
 // с порядком, оба представления (список и матрица смежности), изолированные
 // вершины и граф без рёбер. DOM ниже публичного renderer-интерфейса
 // не проверяем.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { MAX_GRAPH_EDGES, MAX_GRAPH_VERTICES } from "../src/graph";
 import { isGraphFrame, renderFrame } from "../src/render";
@@ -150,6 +153,8 @@ function startSnapshot(overrides: Partial<GraphSnapshot> = {}): GraphSnapshot {
     dist: [],
     visited: [],
     edgeCheck: null,
+    colors: [],
+    witness: null,
     operation: "",
     result: "",
     target: -1,
@@ -167,7 +172,7 @@ function bfsStartSnapshot(overrides: Partial<GraphSnapshot> = {}): GraphSnapshot
   });
 }
 
-/** Кадр cycles на пустом графе (зеркало render.GraphCyclesEmptyRun):
+/** Кадр cycles на пустом графе (зеркало render.GraphCyclesRun):
  * старта нет (-1), топология честно пуста, итог — «циклов нет». */
 function cyclesEmptySnapshot(overrides: Partial<GraphSnapshot> = {}): GraphSnapshot {
   return {
@@ -185,10 +190,22 @@ function cyclesEmptySnapshot(overrides: Partial<GraphSnapshot> = {}): GraphSnaps
     dist: [],
     visited: [],
     edgeCheck: null,
+    colors: [],
+    witness: null,
     operation: "",
     result: "циклов нет",
     ...overrides,
   };
+}
+
+/** Кадр cycles на непустом графе: старта нет (-1), раскраска по вершинам. */
+function cyclesSnapshot(overrides: Partial<GraphSnapshot> = {}): GraphSnapshot {
+  return startSnapshot({
+    mode: "cycles",
+    start: -1,
+    colors: ["white", "white", "white", "white"],
+    ...overrides,
+  });
 }
 
 describe("isGraphFrame: снимки графа", () => {
@@ -227,12 +244,58 @@ describe("isGraphFrame: снимки графа", () => {
     expect(isGraphFrame(graphFrame(badActive))).toBe(false);
   });
 
-  it("принимает кадр cycles на пустом графе: start -1 и итог", () => {
+  it("принимает кадр cycles: start -1 без пользовательского старта", () => {
     expect(isGraphFrame(graphFrame(cyclesEmptySnapshot()))).toBe(true);
-    // На непустом графе start -1 не имеет смысла: у dfs/bfs старт обязан
-    // существовать, поэтому -1 допустим только при vertices = [].
+    // В cycles пользовательского старта нет: start = -1 и на непустом графе.
+    expect(isGraphFrame(graphFrame(cyclesSnapshot()))).toBe(true);
+    // В dfs/bfs старт обязан существовать, поэтому -1 там недопустим.
     const badStart = startSnapshot({ start: -1 });
     expect(isGraphFrame(graphFrame(badStart))).toBe(false);
+  });
+
+  it("отвергает битые colors и witness", () => {
+    // colors обязателен массивом; в cycles — по числу вершин, вне cycles пуст.
+    const missingColors = {
+      ...startSnapshot(),
+      colors: undefined,
+    } as unknown as GraphSnapshot;
+    expect(isGraphFrame(graphFrame(missingColors))).toBe(false);
+    expect(isGraphFrame(graphFrame(cyclesSnapshot({ colors: ["white", "gray"] })))).toBe(false);
+    const badColor = {
+      ...cyclesSnapshot(),
+      colors: ["white", "pink", "white", "white"],
+    } as unknown as GraphSnapshot;
+    expect(isGraphFrame(graphFrame(badColor))).toBe(false);
+    expect(isGraphFrame(graphFrame(startSnapshot({ colors: ["white"] })))).toBe(false);
+    // witness — null или ребро существующих вершин, только в cycles.
+    expect(
+      isGraphFrame(
+        graphFrame(cyclesSnapshot({ witness: { from: 2, to: 0 }, active: -1 })),
+      ),
+    ).toBe(true);
+    expect(
+      isGraphFrame(graphFrame(cyclesSnapshot({ witness: { from: 2, to: 9 } }))),
+    ).toBe(false);
+    expect(isGraphFrame(graphFrame(startSnapshot({ witness: { from: 0, to: 1 } })))).toBe(false);
+  });
+
+  it("принимает unknown как диагностический цвет, прочие значения — нет", () => {
+    // unknown — sentinel сервера для цвета вне white/gray/black: кадр
+    // валиден, чтобы ошибка была видна в раскраске.
+    expect(
+      isGraphFrame(graphFrame(cyclesSnapshot({ colors: ["white", "unknown", "gray", "black"] }))),
+    ).toBe(true);
+    // Валидация остальных строк не ослаблена: регистр и опечатки не проходят.
+    const wrongCase = {
+      ...cyclesSnapshot(),
+      colors: ["white", "Unknown", "gray", "black"],
+    } as unknown as GraphSnapshot;
+    expect(isGraphFrame(graphFrame(wrongCase))).toBe(false);
+    const typo = {
+      ...cyclesSnapshot(),
+      colors: ["white", "unknwon", "gray", "black"],
+    } as unknown as GraphSnapshot;
+    expect(isGraphFrame(graphFrame(typo))).toBe(false);
   });
 
   it("отвергает нестроковый result", () => {
@@ -868,6 +931,198 @@ describe("renderFrame: шаги BFS", () => {
     expect(containerEl.querySelector(".graph-dist")).toBeNull();
     expect(containerEl.querySelector(".graph-path")).toBeNull();
     expect(vertexCell(containerEl, 0)?.dataset.dist).toBeUndefined();
+  });
+});
+
+describe("renderFrame: режим cycles", () => {
+  it("рисует раскраску вершин: data-color и класс на каждой ячейке", () => {
+    const { containerEl } = renderToDOM(
+      graphFrame(
+        cyclesSnapshot({
+          directed: true,
+          colors: ["gray", "black", "white", "gray"],
+          active: 3,
+          path: [0, 3],
+          operation: "вход в 3",
+        }),
+      ),
+    );
+    expect(vertexCell(containerEl, 0)?.dataset.color).toBe("gray");
+    expect(vertexCell(containerEl, 0)?.classList.contains("color-gray")).toBe(true);
+    expect(vertexCell(containerEl, 1)?.dataset.color).toBe("black");
+    expect(vertexCell(containerEl, 1)?.classList.contains("color-black")).toBe(true);
+    expect(vertexCell(containerEl, 2)?.dataset.color).toBe("white");
+    expect(vertexCell(containerEl, 2)?.classList.contains("color-white")).toBe(true);
+    expect(vertexCell(containerEl, 3)?.classList.contains("active")).toBe(true);
+    // Вершины на пути рекурсии подсвечены on-path — путь cycles тоже виден.
+    expect(vertexCell(containerEl, 0)?.classList.contains("on-path")).toBe(true);
+    expect(vertexCell(containerEl, 3)?.classList.contains("on-path")).toBe(true);
+    expect(containerEl.querySelector(".graph-color-legend")?.textContent).toContain(
+      "серый — на пути рекурсии",
+    );
+    // Старта в cycles нет — строка режима его не показывает.
+    expect(containerEl.querySelector(".graph-mode")?.textContent).not.toContain("старт");
+  });
+
+  it("unknown — заметная диагностика: класс ячейки и отдельная подпись", () => {
+    const { containerEl } = renderToDOM(
+      graphFrame(cyclesSnapshot({ colors: ["white", "unknown", "gray", "black"] })),
+    );
+    // Ячейка получает тот же data-color/класс, что и обычные цвета, но
+    // класс color-unknown оформлен отдельно (красная пунктирная рамка).
+    expect(vertexCell(containerEl, 1)?.dataset.color).toBe("unknown");
+    expect(vertexCell(containerEl, 1)?.classList.contains("color-unknown")).toBe(true);
+    // Отдельная русская подпись рядом с обычной легендой.
+    expect(containerEl.querySelector(".graph-color-unknown")?.textContent).toBe(
+      "Неизвестный цвет вершины — диагностическая ошибка данных.",
+    );
+    expect(containerEl.querySelector(".graph-color-legend")?.textContent).toContain(
+      "белая — не посещена",
+    );
+  });
+
+  it("unknown на активной вершине сохраняет диагностический вид (каскад)", () => {
+    // Регресс каскада: .graph-node.active имеет ту же специфичность, что
+    // .graph-node.color-unknown, и стоит ниже в style.css — из-за этого
+    // активная вершина выглядела как рабочее состояние и ошибка данных
+    // маскировалась. Живой style.css кладём в DOM теста и читаем вычисленные
+    // стили ячейки, а не только классы.
+    const style = document.createElement("style");
+    style.textContent = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../src/style.css"),
+      "utf8",
+    );
+    document.head.appendChild(style);
+    // Хост в документе: getComputedStyle осмыслен только на подключённом узле.
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      const { containerEl } = renderToDOM(
+        graphFrame(
+          cyclesSnapshot({ colors: ["white", "unknown", "gray", "black"], active: 1 }),
+        ),
+      );
+      host.appendChild(containerEl);
+      const cell = vertexCell(containerEl, 1);
+      if (cell === null) throw new Error("вершина 1 не отрисована");
+      expect(cell.classList.contains("active")).toBe(true);
+      expect(cell.classList.contains("color-unknown")).toBe(true);
+      const computed = getComputedStyle(cell);
+      // Красный пунктир и светлый красный фон — диагностика, а не active.
+      expect(computed.borderTopStyle).toBe("dashed");
+      expect(computed.borderTopColor).toBe("rgb(220, 38, 38)");
+      expect(computed.backgroundColor).toBe("rgb(254, 226, 226)");
+      // Тёмный текст вместо белого из .active — контраст на светлом фоне.
+      expect(computed.color).toBe("rgb(127, 29, 29)");
+
+      // Контроль каскада: у обычной активной вершины стиль active не сломан.
+      const known = renderToDOM(
+        graphFrame(cyclesSnapshot({ colors: ["white", "gray", "black", "black"], active: 1 })),
+      );
+      host.appendChild(known.containerEl);
+      const knownCell = vertexCell(known.containerEl, 1);
+      if (knownCell === null) throw new Error("вершина 1 не отрисована");
+      expect(knownCell.classList.contains("color-unknown")).toBe(false);
+      expect(getComputedStyle(knownCell).borderTopColor).toBe("rgb(180, 83, 9)");
+    } finally {
+      style.remove();
+      host.remove();
+    }
+  });
+
+  it("без unknown диагностической подписи нет", () => {
+    const { containerEl } = renderToDOM(
+      graphFrame(cyclesSnapshot({ colors: ["white", "gray", "black", "black"] })),
+    );
+    expect(containerEl.querySelector(".graph-color-unknown")).toBeNull();
+  });
+
+  it("финальный кадр: свидетель подсвечен, ориентация та же, что у проверки", () => {
+    const snap = cyclesSnapshot({
+      colors: ["black", "black", "black", "black"],
+      edgeCheck: { from: 2, to: 0, state: "cycle" },
+      witness: { from: 2, to: 0 },
+      operation: "цикл найден",
+      result: "цикл: ребро 2→0",
+    });
+    const { containerEl } = renderToDOM(graphFrame(snap));
+
+    const witnessLine = containerEl.querySelector("line.graph-edge[data-edge='0-2']");
+    expect(witnessLine?.classList.contains("witness")).toBe(true);
+    expect(witnessLine?.getAttribute("data-witness")).toBe("true");
+    // Проверяемое ребро 2→0 для undirected — то же ребро ввода 0→2.
+    expect(witnessLine?.classList.contains("active")).toBe(true);
+    expect(witnessLine?.getAttribute("data-state")).toBe("cycle");
+
+    expect(containerEl.querySelector(".graph-witness")?.textContent).toBe(
+      "Цикличное ребро: 2→0",
+    );
+    expect(containerEl.querySelector(".graph-witness")?.getAttribute("data-from")).toBe("2");
+    expect(containerEl.querySelector(".graph-result")?.getAttribute("data-result")).toBe(
+      "цикл: ребро 2→0",
+    );
+    expect(containerEl.querySelector(".graph-edge-check")?.textContent).toBe(
+      "Проверка ребра: 2→0 — вершина посещена и не родитель — цикл",
+    );
+  });
+
+  it("нет цикла: итог «циклов нет» без свидетеля; ребро к родителю — не цикл", () => {
+    const snap = cyclesSnapshot({
+      colors: ["black", "black", "white", "white"],
+      edgeCheck: { from: 1, to: 0, state: "parent" },
+      operation: "ребро 1→0",
+      result: "циклов нет",
+    });
+    const { containerEl } = renderToDOM(graphFrame(snap));
+    expect(containerEl.querySelector(".graph-witness")).toBeNull();
+    expect(containerEl.querySelector(".graph-result")?.textContent).toBe(
+      "Результат: циклов нет",
+    );
+    expect(containerEl.querySelector(".graph-edge-check")?.textContent).toBe(
+      "Проверка ребра: 1→0 — родитель — не цикл",
+    );
+    // Нет ребра-свидетеля: ни одна линия не помечена witness.
+    expect(containerEl.querySelectorAll(".graph-edge.witness")).toHaveLength(0);
+  });
+
+  it("directed-свидетель подсвечивается в своей ориентации, обратное ребро — cycle", () => {
+    const snap: GraphSnapshot = {
+      ...startSnapshot({
+        mode: "cycles",
+        directed: true,
+        start: -1,
+        colors: ["black", "black", "black"],
+        vertices: circlePositions(3),
+        edges: [
+          { from: 0, to: 1 },
+          { from: 1, to: 2 },
+          { from: 2, to: 0 },
+        ],
+        adjacencyList: [[1], [2], [0]],
+        matrix: [
+          [0, 1, 0],
+          [0, 0, 1],
+          [1, 0, 0],
+        ],
+      }),
+      edgeCheck: { from: 2, to: 0, state: "cycle" },
+      witness: { from: 2, to: 0 },
+      operation: "цикл найден",
+      result: "цикл: ребро 2→0",
+    };
+    const { containerEl } = renderToDOM(graphFrame(snap));
+    // Свидетель 2→0 — направленное ребро ввода: подсвечено именно оно,
+    // а противоположного ребра 0→2 в графе нет.
+    const witnessLine = containerEl.querySelector("line.graph-edge[data-edge='2-0']");
+    expect(witnessLine?.classList.contains("witness")).toBe(true);
+    expect(witnessLine?.classList.contains("active")).toBe(true);
+    expect(witnessLine?.getAttribute("data-state")).toBe("cycle");
+    expect(containerEl.querySelector(".graph-edge-check")?.textContent).toBe(
+      "Проверка ребра: 2→0 — обратное ребро в серую вершину — цикл",
+    );
+    expect(containerEl.querySelector(".graph-witness")?.textContent).toBe(
+      "Цикличное ребро: 2→0",
+    );
   });
 });
 

@@ -64,15 +64,10 @@ func handleGraph(w http.ResponseWriter, r *http.Request) {
 			}
 		})
 	case render.GraphModeCycles:
-		// Поиск циклов реализован пока только для пустого графа (спека:
-		// валидный Run с результатом «циклов нет»); непустой вход —
-		// тикет 48, отклоняется до SSE.
-		if in.vertices != 0 {
-			writeError(w, fmt.Errorf("режим %q ещё не реализован: поиск циклов — тикет 48, пока визуализируется только пустой граф", in.mode))
-			return
-		}
 		runStreaming(w, r, func(emit func(frame.Frame)) {
-			render.GraphCyclesEmptyRun(in.directed, emit)
+			if err := render.GraphCyclesRun(in.vertices, in.edges, in.directed, emit); err != nil {
+				log.Printf("вход прошёл валидацию, но рендерер его отклонил: %v", err)
+			}
 		})
 	}
 }
