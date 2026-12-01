@@ -1167,6 +1167,9 @@ function asGraphSnapshot(data: unknown): GraphSnapshot {
   }
   // Раскраска вершин: в cycles — по цвету на каждую вершину снимка из
   // закрытого множества; вне cycles — обязательно пустой массив.
+  // "unknown" — валидный диагностический sentinel (сервер помечает им цвет
+  // вне white/gray/black): кадр принимается, чтобы ошибку было видно в
+  // раскраске, а не спрятано под валидным цветом. Прочие строки отвергаются.
   if (!Array.isArray(obj.colors)) {
     throw new Error("снимок графа: поле colors должно быть массивом");
   }
@@ -1287,6 +1290,15 @@ function renderGraph(snap: GraphSnapshot, containerEl: HTMLElement): void {
       ? "Цвета: белый — не посещена, серый — на пути рекурсии, чёрный — завершена."
       : "Цвета: белая — не посещена, чёрная — посещена.";
     wrap.appendChild(legend);
+    // Диагностический sentinel: нормальный алгоритм его не выдаёт, поэтому
+    // отдельная заметная строка, а не ещё один пункт обычной легенды.
+    if (snap.colors.includes("unknown")) {
+      const unknownNote = document.createElement("div");
+      unknownNote.className = "graph-color-unknown";
+      unknownNote.textContent =
+        "Неизвестный цвет вершины — диагностическая ошибка данных.";
+      wrap.appendChild(unknownNote);
+    }
   }
 
   // Восстановленный кратчайший путь bfs: вершины уже подсвечены on-path

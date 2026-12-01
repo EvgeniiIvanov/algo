@@ -366,8 +366,12 @@ export type GraphEdgeState = (typeof GRAPH_EDGE_STATES)[number];
  * Раскраска вершин режима cycles — закрытое множество (зеркало render):
  * "white" — не посещена; "gray" — directed: на текущем пути рекурсии;
  * "black" — directed: завершена; undirected: посещена.
+ * "unknown" — диагностический sentinel, а не рабочее состояние: сервер
+ * отдаёт его, если алгоритм прислал цвет вне white/gray/black. Нормальный
+ * алгоритм выдаёт только три первых цвета; unknown принимается, чтобы
+ * ошибку было видно в кадре, а не прятать её под валидным цветом.
  */
-export const GRAPH_VERTEX_COLORS = ["white", "gray", "black"] as const;
+export const GRAPH_VERTEX_COLORS = ["white", "gray", "black", "unknown"] as const;
 
 /** Цвет вершины в режиме cycles. */
 export type GraphVertexColor = (typeof GRAPH_VERTEX_COLORS)[number];

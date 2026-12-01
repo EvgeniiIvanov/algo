@@ -276,6 +276,25 @@ describe("isGraphFrame: снимки графа", () => {
     expect(isGraphFrame(graphFrame(startSnapshot({ witness: { from: 0, to: 1 } })))).toBe(false);
   });
 
+  it("принимает unknown как диагностический цвет, прочие значения — нет", () => {
+    // unknown — sentinel сервера для цвета вне white/gray/black: кадр
+    // валиден, чтобы ошибка была видна в раскраске.
+    expect(
+      isGraphFrame(graphFrame(cyclesSnapshot({ colors: ["white", "unknown", "gray", "black"] }))),
+    ).toBe(true);
+    // Валидация остальных строк не ослаблена: регистр и опечатки не проходят.
+    const wrongCase = {
+      ...cyclesSnapshot(),
+      colors: ["white", "Unknown", "gray", "black"],
+    } as unknown as GraphSnapshot;
+    expect(isGraphFrame(graphFrame(wrongCase))).toBe(false);
+    const typo = {
+      ...cyclesSnapshot(),
+      colors: ["white", "unknwon", "gray", "black"],
+    } as unknown as GraphSnapshot;
+    expect(isGraphFrame(graphFrame(typo))).toBe(false);
+  });
+
   it("отвергает нестроковый result", () => {
     const badResult = {
       ...startSnapshot(),
@@ -940,6 +959,30 @@ describe("renderFrame: режим cycles", () => {
     );
     // Старта в cycles нет — строка режима его не показывает.
     expect(containerEl.querySelector(".graph-mode")?.textContent).not.toContain("старт");
+  });
+
+  it("unknown — заметная диагностика: класс ячейки и отдельная подпись", () => {
+    const { containerEl } = renderToDOM(
+      graphFrame(cyclesSnapshot({ colors: ["white", "unknown", "gray", "black"] })),
+    );
+    // Ячейка получает тот же data-color/класс, что и обычные цвета, но
+    // класс color-unknown оформлен отдельно (красная пунктирная рамка).
+    expect(vertexCell(containerEl, 1)?.dataset.color).toBe("unknown");
+    expect(vertexCell(containerEl, 1)?.classList.contains("color-unknown")).toBe(true);
+    // Отдельная русская подпись рядом с обычной легендой.
+    expect(containerEl.querySelector(".graph-color-unknown")?.textContent).toBe(
+      "Неизвестный цвет вершины — диагностическая ошибка данных.",
+    );
+    expect(containerEl.querySelector(".graph-color-legend")?.textContent).toContain(
+      "белая — не посещена",
+    );
+  });
+
+  it("без unknown диагностической подписи нет", () => {
+    const { containerEl } = renderToDOM(
+      graphFrame(cyclesSnapshot({ colors: ["white", "gray", "black", "black"] })),
+    );
+    expect(containerEl.querySelector(".graph-color-unknown")).toBeNull();
   });
 
   it("финальный кадр: свидетель подсвечен, ориентация та же, что у проверки", () => {

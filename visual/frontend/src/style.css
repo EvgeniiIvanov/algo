@@ -811,6 +811,20 @@ code {
   border-color: var(--found);
 }
 
+/* Диагностический sentinel: сервер пометил цвет вне white/gray/black.
+   Заметно отличается от рабочих цветов — красная пунктирная рамка. */
+.graph-node.color-unknown {
+  background: #fee2e2;
+  border-color: #dc2626;
+  border-style: dashed;
+}
+
+.graph-color-unknown {
+  font-size: 14px;
+  font-weight: 600;
+  color: #dc2626;
+}
+
 .graph-node {
   position: absolute;
   /* Центрирование и масштаб ячейки — inline transform от renderer
