@@ -5,6 +5,9 @@
 // с порядком, оба представления (список и матрица смежности), изолированные
 // вершины и граф без рёбер. DOM ниже публичного renderer-интерфейса
 // не проверяем.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { MAX_GRAPH_EDGES, MAX_GRAPH_VERTICES } from "../src/graph";
 import { isGraphFrame, renderFrame } from "../src/render";
@@ -976,6 +979,55 @@ describe("renderFrame: режим cycles", () => {
     expect(containerEl.querySelector(".graph-color-legend")?.textContent).toContain(
       "белая — не посещена",
     );
+  });
+
+  it("unknown на активной вершине сохраняет диагностический вид (каскад)", () => {
+    // Регресс каскада: .graph-node.active имеет ту же специфичность, что
+    // .graph-node.color-unknown, и стоит ниже в style.css — из-за этого
+    // активная вершина выглядела как рабочее состояние и ошибка данных
+    // маскировалась. Живой style.css кладём в DOM теста и читаем вычисленные
+    // стили ячейки, а не только классы.
+    const style = document.createElement("style");
+    style.textContent = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../src/style.css"),
+      "utf8",
+    );
+    document.head.appendChild(style);
+    // Хост в документе: getComputedStyle осмыслен только на подключённом узле.
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      const { containerEl } = renderToDOM(
+        graphFrame(
+          cyclesSnapshot({ colors: ["white", "unknown", "gray", "black"], active: 1 }),
+        ),
+      );
+      host.appendChild(containerEl);
+      const cell = vertexCell(containerEl, 1);
+      if (cell === null) throw new Error("вершина 1 не отрисована");
+      expect(cell.classList.contains("active")).toBe(true);
+      expect(cell.classList.contains("color-unknown")).toBe(true);
+      const computed = getComputedStyle(cell);
+      // Красный пунктир и светлый красный фон — диагностика, а не active.
+      expect(computed.borderTopStyle).toBe("dashed");
+      expect(computed.borderTopColor).toBe("rgb(220, 38, 38)");
+      expect(computed.backgroundColor).toBe("rgb(254, 226, 226)");
+      // Тёмный текст вместо белого из .active — контраст на светлом фоне.
+      expect(computed.color).toBe("rgb(127, 29, 29)");
+
+      // Контроль каскада: у обычной активной вершины стиль active не сломан.
+      const known = renderToDOM(
+        graphFrame(cyclesSnapshot({ colors: ["white", "gray", "black", "black"], active: 1 })),
+      );
+      host.appendChild(known.containerEl);
+      const knownCell = vertexCell(known.containerEl, 1);
+      if (knownCell === null) throw new Error("вершина 1 не отрисована");
+      expect(knownCell.classList.contains("color-unknown")).toBe(false);
+      expect(getComputedStyle(knownCell).borderTopColor).toBe("rgb(180, 83, 9)");
+    } finally {
+      style.remove();
+      host.remove();
+    }
   });
 
   it("без unknown диагностической подписи нет", () => {

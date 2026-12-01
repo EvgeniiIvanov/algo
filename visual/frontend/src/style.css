@@ -867,6 +867,20 @@ code {
   border-color: var(--found);
 }
 
+/* Диагностический sentinel сильнее подсветок состояния: неизвестная вершина
+   может оказаться активной или посещённой, но красный вид ошибки данных не
+   должен маскироваться под рабочее состояние. Селектор специфичнее
+   .graph-node.active/.visited (0,3,0 против 0,2,0), поэтому выигрывает
+   независимо от порядка правил. Тёмный текст вместо белого из .active —
+   читаемый контраст на светлом красном фоне. */
+.graph-node.color-unknown.active,
+.graph-node.color-unknown.visited {
+  background: #fee2e2;
+  border-color: #dc2626;
+  border-style: dashed;
+  color: #7f1d1d;
+}
+
 /* Номер посещения — в правом верхнем углу ячейки вершины. */
 .graph-node.visited::after {
   content: attr(data-visited-position);
