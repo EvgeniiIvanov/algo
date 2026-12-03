@@ -9,6 +9,7 @@ export const KIND_SORT = "sort" as const;
 export const KIND_TREE = "tree" as const;
 export const KIND_TRIE = "trie" as const;
 export const KIND_GRAPH = "graph" as const;
+export const KIND_HEAP = "heap" as const;
 export type ArrayKind = typeof KIND_ARRAY;
 export type StructureKind = typeof KIND_STRUCTURE;
 export type HashTableKind = typeof KIND_HASH_TABLE;
@@ -16,6 +17,7 @@ export type SortKind = typeof KIND_SORT;
 export type TreeKind = typeof KIND_TREE;
 export type TrieKind = typeof KIND_TRIE;
 export type GraphKind = typeof KIND_GRAPH;
+export type HeapKind = typeof KIND_HEAP;
 export type Kind =
   | ArrayKind
   | StructureKind
@@ -24,6 +26,7 @@ export type Kind =
   | TreeKind
   | TrieKind
   | GraphKind
+  | HeapKind
   | (string & { readonly __brand?: unique symbol });
 
 /** Снимок массива — `Data` кадра для бинарного поиска. */
@@ -454,6 +457,82 @@ export interface GraphSnapshot {
   result: string;
 }
 
+/**
+ * Пара (priority, value) элемента min-кучи: priority задаёт порядок
+ * извлечения, при равном priority раньше идёт меньший value.
+ */
+export interface HeapPair {
+  priority: number;
+  value: number;
+}
+
+/** Элемент внутреннего массива кучи: индекс и пара. */
+export interface HeapItemData extends HeapPair {
+  /** Индекс во внутреннем массиве (совпадает с порядком элементов). */
+  index: number;
+}
+
+/**
+ * Узел полного бинарного дерева, соответствующего массиву кучи. Связи
+ * заданы индексами: parent (-1 у корня), left/right (-1 — потомка нет);
+ * depth — уровень узла (корень 0). Поля дублируют пару массива, чтобы
+ * renderer не пересчитывал топологию.
+ */
+export interface HeapNodeData extends HeapPair {
+  index: number;
+  parent: number;
+  left: number;
+  right: number;
+  depth: number;
+}
+
+/** Фазы операции шага — закрытое множество (пустая строка — исходный кадр). */
+export const HEAP_PHASES = ["", "push", "sift-up", "sift-down", "pop"] as const;
+export type HeapPhase = (typeof HEAP_PHASES)[number];
+
+/** Сравниваемая пара шага: позиции и значения до возможного обмена. */
+export interface HeapCompareData {
+  a: number;
+  b: number;
+  itemA: HeapPair;
+  itemB: HeapPair;
+  /** less(itemA, itemB): true — элемент A меньше элемента B. */
+  less: boolean;
+}
+
+/** Фактический обмен шага: позиции и значения до обмена. */
+export interface HeapSwapData {
+  a: number;
+  b: number;
+  itemA: HeapPair;
+  itemB: HeapPair;
+}
+
+/**
+ * Снимок min-кучи — `Data` кадра kind="heap" (зеркало render.HeapSnapshot).
+ * Самодостаточен (ADR-0002): внутренний массив и полное бинарное дерево
+ * копируются в каждый кадр; активный индекс, фаза, сравниваемая пара,
+ * обмен и извлечённый минимум несут состояние шага.
+ */
+export interface HeapSnapshot {
+  /** Внутренний массив: индекс, priority и value каждого элемента. */
+  items: HeapItemData[];
+  /** Полное бинарное дерево массива с индексами и связями родитель/потомки. */
+  tree: HeapNodeData[];
+  /** Активный индекс шага; -1 — активного элемента нет. */
+  active: number;
+  /** "push" / "sift-up" / "sift-down" / "pop"; "" — исходный кадр. */
+  phase: HeapPhase;
+  /** Сравниваемая пара шага; null — шаг без сравнения. */
+  compare: HeapCompareData | null;
+  /** Фактический обмен шага; null — шаг без обмена. */
+  swap: HeapSwapData | null;
+  /** Извлечённый минимум; null — шаг без извлечения. */
+  extracted: HeapPair | null;
+  /** Имя операции шага; пусто — исходный кадр. */
+  operation: string;
+}
+
 /** Кадр визуализации. Самодостаточен (ADR-0002). */
 export interface Frame {
   /** Порядковый номер шага, начиная с 1. */
@@ -470,5 +549,6 @@ export interface Frame {
     | TreeSnapshot
     | TrieSnapshot
     | GraphSnapshot
+    | HeapSnapshot
     | { readonly [key: string]: unknown };
 }

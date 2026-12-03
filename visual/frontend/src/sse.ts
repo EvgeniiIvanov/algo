@@ -7,6 +7,7 @@
 // См. tests/sse.test.ts.
 
 import type { GraphScenario } from "./graph";
+import type { HeapItemInput } from "./heap";
 import type { Frame } from "./types";
 
 /** Один кадр из SSE-порции. Бросает Error, если данных нет или JSON кривой. */
@@ -215,6 +216,19 @@ export function buildGraphRunURL(scenario: GraphScenario): string {
     params.set("target", String(scenario.target));
   }
   return runURL("graph", params);
+}
+
+/**
+ * Построить URL запуска Run min-кучи: пары «priority value» по одной на
+ * строку (URLSearchParams кодирует перевод строки). Сценарий уже разобран
+ * и валидирован на фронте (heap.ts); здесь только сериализация. Пустой
+ * сценарий уезжает пустым параметром items.
+ */
+export function buildHeapRunURL(items: HeapItemInput[]): string {
+  const params = new URLSearchParams({
+    items: items.map((item) => `${item.priority} ${item.value}`).join("\n"),
+  });
+  return runURL("heap", params);
 }
 
 /**

@@ -951,3 +951,147 @@ code {
   font-weight: 600;
   color: var(--accent);
 }
+
+/* Кадр kind="heap" (min-куча): внутренний массив и полное бинарное дерево.
+   Индексы показаны на обеих формах, поэтому соответствие читается глазами;
+   active — активный индекс шага, compare — сравниваемая пара, swap — обмен. */
+.heap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.heap-label {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.heap-phase,
+.heap-extracted,
+.heap-compare,
+.heap-swap {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.heap-phase {
+  color: var(--muted);
+}
+
+.heap-extracted {
+  color: var(--found);
+}
+
+.heap-compare {
+  color: var(--accent);
+}
+
+.heap-swap {
+  color: #b45309;
+}
+
+.heap-empty {
+  border: 2px dashed var(--line);
+  border-radius: 6px;
+  padding: 16px;
+  color: var(--muted);
+  background: white;
+}
+
+.heap-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  padding: 4px 0;
+}
+
+.heap-tree-node-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+
+.heap-tree-children {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-left: 28px;
+  border-left: 2px solid var(--line);
+  padding-left: 14px;
+}
+
+.heap-tree-branch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.heap-tree-branch-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.heap-tree-node,
+.heap-cell {
+  width: auto;
+  min-width: 64px;
+  height: auto;
+  min-height: 48px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px;
+}
+
+.heap-index {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.heap-pair {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+}
+
+.heap .cell.active {
+  background: var(--mid);
+  border-color: #b45309;
+  color: white;
+  transform: scale(1.05);
+}
+
+.heap .cell.active .heap-index {
+  color: white;
+}
+
+.heap .cell.compare {
+  background: #dbeafe;
+  border-color: var(--accent);
+  color: var(--fg);
+}
+
+.heap .cell.swap {
+  background: #fde68a;
+  border-color: #b45309;
+  color: var(--fg);
+}
+
+.heap-array {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Активный индекс шага главнее одновременной подсветки сравнения/обмена:
+   compare/swap показывают участников, active — элемент, который двигается. */
+.heap .cell.active.compare,
+.heap .cell.active.swap {
+  background: var(--mid);
+  border-color: #b45309;
+  color: white;
+  transform: scale(1.05);
+}
