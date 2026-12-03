@@ -12,4 +12,5 @@ var (
 	ErrStackUnderflow          = errors.New("stack underflow")
 	ErrStackNegativeCapacity   = errors.New("negative stack capacity")
 	ErrHashTableInvalidBuckets = errors.New("hash table bucket count must be positive")
+	ErrEmptyHeap               = errors.New("heap is empty")
 )
