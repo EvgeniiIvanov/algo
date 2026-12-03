@@ -21,6 +21,7 @@
 | Стек, очередь | [Стек и очередь](stack-queue.md) | `algorithms/structures/` |
 | Список на слайсе, односвязный список | [Списки](lists.md) | `algorithms/structures/` |
 | Хеш-таблица | [Хеш-таблица](hashtable.md) | `algorithms/structures/` |
+| Бинарная min-куча | [Min-куча](min-heap.md) | `algorithms/structures/` |
 
 ## Деревья
 
