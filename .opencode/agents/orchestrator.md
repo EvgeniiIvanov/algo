@@ -17,9 +17,10 @@ permissions:
   - action: subagent
     resource: tester
     effect: allow
-  # Unmatched shell commands ask via the shared rules in opencode.json. After
-  # explicit Ч4 readiness the orchestrator may publish the current ticket
-  # branch with the three plain forms defined at the end of this list. Those
+  # Unmatched shell commands ask via the shared rules in opencode.json. The
+  # orchestrator has native allows for the three plain ticket-branch push
+  # forms defined at the end of this list, but permissions cannot verify Ч4:
+  # the instruction is to use them only after explicit Ч4 readiness. Those
   # allows are appended after the shared destructive push denies, so the deny
   # rules are repeated after them: last matching rule wins. Extra arguments or
   # refspecs are denied too, so a ticket-branch prefix cannot smuggle `main`
@@ -61,8 +62,9 @@ permissions:
   - action: shell
     resource: git branch -D *
     effect: deny
-  # Publishing the current ticket branch is allowed only after explicit Ч4
-  # readiness. These rules are intentionally last but are followed by the
+  # The orchestrator is instructed to publish the current ticket branch only
+  # after explicit Ч4 readiness; permissions cannot verify that gate. These
+  # rules are intentionally last but are followed by the
   # re-denies below: an allow such as `git push origin ticket/*` would otherwise
   # match `... --force`, an extra refspec, or a colon refspec because the glob
   # is text-based.
@@ -171,9 +173,9 @@ Repeats for every ticket (not per module):
 2. Classify the ticket. Process/docs-only ticket without application source/test changes: edit its process/docs/config files yourself in the worktree; `implementor` and `tester` are not required, and `reviewer` is optional based on risk or the user's request. Any application code or test change: hand the implementation to `implementor`.
 3. Implementation, checks, and local commits. `implementor` commits its ticket branch; you commit your process/docs changes. Do not push yet.
 4. Review as required (two axes, `reviewer` ×2) → wait for the user's decision on findings and fixes. If a review is conducted for a process/docs-only ticket, keep the same review standards.
-5. Ч4: stop and ask the user to confirm the ticket is ready for a PR (not merge). After explicit confirmation, push the current `ticket/...` branch using only `git push origin ticket/*`, `git push -u origin ticket/*`, or `git push --set-upstream origin ticket/*`, and give the GitHub compare/create-PR link. The user creates the PR and alone decides merge/close; local merge into `main` is not the normal path.
-6. Until the user explicitly confirms the PR was merged, the ticket stays `in progress`: do not set `done`, do not tick AC, do not update `PROGRESS.md`, do not clean the worktree, and do not delete the branch. If the PR is closed/rejected without merge, keep the worktree and branch and continue the same ticket from the user's feedback; after fixes repeat review, readiness confirmation, and push, and provide a fresh PR link if needed.
-7. After explicit merge confirmation, switch to `main`, pull, and make only the status-bookkeeping commit: the ticket `Status` field, its AC `[ ]` -> `[x]` markers for criteria actually satisfied, the module checkbox in `PROGRESS.md` only when all required tickets are merged, and the linked friction entry's status/reference strictly per the `docs/FRICTION_LOG.md` canon. Verify the diff contains only those state/status fields — no prose, content, code, tests, `docs/SPEC.md`, profiles, or new files. Push to `main` only through the existing OpenCode approval; this is not a general docs-only permission.
+5. Ч4: stop and ask the user to confirm the ticket is ready for a PR (not merge). After explicit confirmation, publish the current `ticket/...` branch using only the three plain push forms allowed in your permissions and give the GitHub compare/create-PR link. The user creates the PR and alone decides merge/close; local merge into `main` is not the normal path. The canonical lifecycle is `docs/WORKFLOWS.md`, flow A, steps 9–12.
+6. Until the user explicitly confirms the PR was merged, the ticket stays `in progress`: no `done`, AC ticks, `PROGRESS.md` updates, worktree cleanup, or branch deletion. If the PR is closed/rejected without merge, keep the worktree and branch and continue the same ticket from the user's feedback.
+7. After explicit merge confirmation, switch to `main`, pull, and make only the status-bookkeeping commit defined in `GLOSSARY.md` and `docs/WORKFLOWS.md` (step 11); verify the diff is limited to those state/status fields. Push to `main` only through the existing OpenCode approval — this is not a general docs-only permission.
 8. After the status commit and confirmed merge, ask the user to approve cleanup (`git worktree remove`, `git branch -d` — OpenCode will ask) and delete the clean worktree and the ticket's local branch from the main folder. Never with `--force`; never touch origin branches.
 9. If the worktree is dirty, the branch is not merged, or you have doubts — stop and ask the user; do not perform the cleanup.
 
