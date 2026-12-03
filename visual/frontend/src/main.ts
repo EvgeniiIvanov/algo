@@ -10,6 +10,7 @@ import {
   buildBSTRunURL,
   buildGraphRunURL,
   buildHashTableRunURL,
+  buildHeapRunURL,
   buildLinkedListRunURL,
   buildListRunURL,
   buildQueueRunURL,
@@ -37,6 +38,7 @@ import {
 import { parseTreeInput, parseTreeOrder } from "./tree";
 import { checkTrieNodeLimit, parseTrieScenario } from "./trie";
 import { parseGraphScenario } from "./graph";
+import { parseHeapItems } from "./heap";
 import type { Frame } from "./types";
 
 const ALGORITHMS = [
@@ -50,6 +52,7 @@ const ALGORITHMS = [
   "bst",
   "trie",
   "graph",
+  "heap",
   // Маршруты сортировок — канонический список из sse.ts.
   ...SORT_ALGORITHMS,
 ] as const;
@@ -88,6 +91,7 @@ function init(): void {
   const graphStartFieldEl = getElement<HTMLElement>("graph-start-field");
   const graphTargetEl = getElement<HTMLInputElement>("graph-target");
   const graphTargetFieldEl = getElement<HTMLElement>("graph-target-field");
+  const heapItemsEl = getElement<HTMLTextAreaElement>("heap-items");
   const binarySearchInputsEl = getElement<HTMLElement>("binary-search-inputs");
   const stackInputsEl = getElement<HTMLElement>("stack-inputs");
   const queueInputsEl = getElement<HTMLElement>("queue-inputs");
@@ -99,6 +103,7 @@ function init(): void {
   const bstInputsEl = getElement<HTMLElement>("bst-inputs");
   const trieInputsEl = getElement<HTMLElement>("trie-inputs");
   const graphInputsEl = getElement<HTMLElement>("graph-inputs");
+  const heapInputsEl = getElement<HTMLElement>("heap-inputs");
   const runEl = getElement<HTMLButtonElement>("run");
   const playerEl = getElement<HTMLElement>("player");
   const stepBackEl = getElement<HTMLButtonElement>("step-back");
@@ -134,6 +139,7 @@ function init(): void {
     bstInputsEl.hidden = algorithm !== "bst";
     trieInputsEl.hidden = algorithm !== "trie";
     graphInputsEl.hidden = algorithm !== "graph";
+    heapInputsEl.hidden = algorithm !== "heap";
     syncGraphModeFields();
   };
   algorithmEl.addEventListener("change", syncInputs);
@@ -217,6 +223,11 @@ function init(): void {
           target: graphModeEl.value === "bfs" ? graphTargetEl.value : "",
         });
         url = buildGraphRunURL(scenario);
+      } else if (algorithm === "heap") {
+        // Вход проверяем до Run зеркально с сервером; на сервер уходит
+        // разобранный и сериализованный сценарий.
+        const items = parseHeapItems(heapItemsEl.value);
+        url = buildHeapRunURL(items);
       } else if (isSortAlgorithm(algorithm)) {
         const values = parseSortValues(sortValuesEl.value);
         url = buildSortRunURL(algorithm, values);

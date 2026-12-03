@@ -2113,6 +2113,49 @@ func TestEmbeddedBankBlock3StartsWithGraphBasics(t *testing.T) {
 	}
 }
 
+// Тест модуля heap Блока 3 (тикет 51): набор идёт после graph-basics,
+// содержит 5–8 вопросов и покрывает темы спеки — инвариант, массив и
+// дерево, индексы, sift up/down, сложности, пустую кучу и tie-break
+// равных приоритетов. Маркеры уникальны в текстах вопросов модуля.
+func TestEmbeddedBankBlock3HeapModule(t *testing.T) {
+	block3 := embeddedBlock(t, "block-3")
+	assertModulesInOrder(t, block3.Modules, "graph-basics", "heap")
+	graphIdx := moduleIndexByID(block3.Modules, "graph-basics")
+	heapIdx := moduleIndexByID(block3.Modules, "heap")
+	if heapIdx != graphIdx+1 {
+		t.Errorf("модуль heap (индекс %d) должен идти сразу после graph-basics (индекс %d)", heapIdx, graphIdx)
+	}
+
+	module := embeddedModule(t, "block-3", "heap")
+	if n := len(module.Questions); n < minQuestionsPerModule || n > maxQuestionsPerModule {
+		t.Fatalf("модуль heap содержит %d вопросов, ожидали %d–%d", n, minQuestionsPerModule, maxQuestionsPerModule)
+	}
+
+	topics := []struct {
+		name            string
+		marker          string
+		wantCorrect     string
+		wantExplanation string
+	}{
+		{"инвариант min-кучи", "Какое свойство", "родитель не больше", "минимум всегда в корне"},
+		{"массив и полное дерево", "полное бинарное дерево", "2i+1", "индексы — это и есть позиции узлов"},
+		{"индексы родителя и потомков", "индексом i", "2i+2", "целочисленным делением"},
+		{"sift up и sift down", "sift up", "после вставки", "Направления не взаимозаменяемы"},
+		{"сложности операций", "сложности операций", "O(log n)", "глубина полного дерева"},
+		{"пустая куча", "пустой min-кучи", "ErrEmptyHeap", "нормальное состояние"},
+		{"tie-break равных priority", "одинаковый priority", "меньше value", "лексикографический"},
+	}
+	for _, topic := range topics {
+		q := questionByMarker(t, "heap", module.Questions, topic.marker)
+		if got := q.Options[q.Correct]; !strings.Contains(got, topic.wantCorrect) {
+			t.Errorf("%s: правильный ответ %q не содержит %q", topic.name, got, topic.wantCorrect)
+		}
+		if !strings.Contains(q.Explanation, topic.wantExplanation) {
+			t.Errorf("%s: пояснение %q не содержит %q", topic.name, q.Explanation, topic.wantExplanation)
+		}
+	}
+}
+
 // Регрессия тикета 39 (ревью): семантически нагруженные формулировки
 // вопросов модуля b-trees. Связь «k ключей — k + 1 потомок» обязана
 // оговаривать внутренний узел (у листа потомков нет), а вопрос о

@@ -10,20 +10,24 @@
 // in-/pre-/post-order и по уровням level-order, а также кадры сценария
 // BST — маркер order="bst" при пустых visited/queue), kind="trie"
 // (префиксное дерево: произвольное ветвление, отметки конца слова,
-// активный путь) и kind="graph" (граф на круговой раскладке: рёбра,
-// оба представления, путь рекурсии и посещённые вершины DFS).
+// активный путь), kind="graph" (граф на круговой раскладке: рёбра,
+// оба представления, путь рекурсии и посещённые вершины DFS) и
+// kind="heap" (min-куча: внутренний массив и полное бинарное дерево,
+// comparisons/swaps/sift up и sift down).
 // Новые kind'ы — новая ветка без правок существующих.
 
 import {
   KIND_ARRAY,
   KIND_GRAPH,
   KIND_HASH_TABLE,
+  KIND_HEAP,
   KIND_SORT,
   KIND_STRUCTURE,
   KIND_TREE,
   KIND_TRIE,
   GRAPH_EDGE_STATES,
   GRAPH_VERTEX_COLORS,
+  HEAP_PHASES,
   TRIE_EDGE_STATES,
   TRIE_RESULT_VALUES,
   type ArraySnapshot,
@@ -34,6 +38,11 @@ import {
   type HashEntryHighlight,
   type HashEntryRemoval,
   type HashTableSnapshot,
+  type HeapCompareData,
+  type HeapNodeData,
+  type HeapPair,
+  type HeapSnapshot,
+  type HeapSwapData,
   type SortHighlight,
   type SortRange,
   type SortSnapshot,
@@ -1687,6 +1696,356 @@ function graphMatrix(snap: GraphSnapshot): HTMLElement {
 }
 
 /**
+ * Ветка kind="heap": снимок min-кучи маршрута /api/run/heap (зеркало
+ * render.HeapSnapshot). Массив и полное бинарное дерево несут одни и те же
+ * пары с индексами; состояние шага — активный индекс, фаза, сравниваемая
+ * пара, фактический обмен и извлечённый минимум. Пустая куча рисуется явным
+ * маркером.
+ */
+
+/** Проверка целого поля снимка кучи. */
+function heapInt(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    throw new Error(`снимок кучи: поле ${field} должно быть целым числом`);
+  }
+  return value;
+}
+
+/** Проверка пары (priority, value) в снимке кучи. */
+function asHeapPair(value: unknown, field: string): HeapPair {
+  if (value === null || typeof value !== "object") {
+    throw new Error(`снимок кучи: поле ${field} должно быть объектом {priority, value}`);
+  }
+  const pair = value as Record<string, unknown>;
+  const priority = heapInt(pair.priority, `${field}.priority`);
+  const itemValue = heapInt(pair.value, `${field}.value`);
+  return { priority, value: itemValue };
+}
+
+/** Равны ли две пары по значениям (индекс массива в пару не входит). */
+function sameHeapPair(pair: HeapPair, item: HeapPair): boolean {
+  return pair.priority === item.priority && pair.value === item.value;
+}
+
+/** Внутренний помощник: бросает, если снимок не похож на снимок кучи. */
+function asHeapSnapshot(data: unknown): HeapSnapshot {
+  if (data === null || typeof data !== "object") {
+    throw new Error("снимок не объект");
+  }
+  const obj = data as Record<string, unknown>;
+
+  if (!Array.isArray(obj.items)) {
+    throw new Error("снимок кучи: поле items должно быть массивом");
+  }
+  const items: HeapPair[] = [];
+  obj.items.forEach((value, i) => {
+    if (value === null || typeof value !== "object") {
+      throw new Error("снимок кучи: элемент массива — объект {index, priority, value}");
+    }
+    const item = value as Record<string, unknown>;
+    if (heapInt(item.index, `items[${i}].index`) !== i) {
+      throw new Error("снимок кучи: индексы элементов массива должны идти по порядку 0..n-1");
+    }
+    items.push(asHeapPair(item, `items[${i}]`));
+  });
+
+  if (!Array.isArray(obj.tree)) {
+    throw new Error("снимок кучи: поле tree должно быть массивом");
+  }
+  if (obj.tree.length !== items.length) {
+    throw new Error(
+      "снимок кучи: дерево должно содержать по узлу на каждый элемент массива",
+    );
+  }
+  obj.tree.forEach((value, i) => {
+    if (value === null || typeof value !== "object") {
+      throw new Error(
+        "снимок кучи: узел дерева — объект {index, priority, value, parent, left, right, depth}",
+      );
+    }
+    const node = value as Record<string, unknown>;
+    if (heapInt(node.index, `tree[${i}].index`) !== i) {
+      throw new Error("снимок кучи: индексы узлов дерева должны идти по порядку 0..n-1");
+    }
+    if (!sameHeapPair(asHeapPair(node, `tree[${i}]`), items[i])) {
+      throw new Error(`снимок кучи: узел дерева ${i} не совпадает с элементом массива`);
+    }
+    const parent = i > 0 ? Math.floor((i - 1) / 2) : -1;
+    if (heapInt(node.parent, `tree[${i}].parent`) !== parent) {
+      throw new Error(`снимок кучи: родитель узла ${i} не соответствует индексу`);
+    }
+    const left = 2 * i + 1 < items.length ? 2 * i + 1 : -1;
+    const right = 2 * i + 2 < items.length ? 2 * i + 2 : -1;
+    if (heapInt(node.left, `tree[${i}].left`) !== left) {
+      throw new Error(`снимок кучи: левый потомок узла ${i} не соответствует индексу`);
+    }
+    if (heapInt(node.right, `tree[${i}].right`) !== right) {
+      throw new Error(`снимок кучи: правый потомок узла ${i} не соответствует индексу`);
+    }
+    let depth = 0;
+    for (let p = i; p > 0; p = Math.floor((p - 1) / 2)) depth++;
+    if (heapInt(node.depth, `tree[${i}].depth`) !== depth) {
+      throw new Error(`снимок кучи: глубина узла ${i} не соответствует индексу`);
+    }
+  });
+
+  const active = heapInt(obj.active, "active");
+  if (active !== -1 && (active < 0 || active >= items.length)) {
+    throw new Error("снимок кучи: active должен быть -1 или индексом элемента массива");
+  }
+  if (typeof obj.phase !== "string" || !(HEAP_PHASES as readonly string[]).includes(obj.phase)) {
+    throw new Error(`снимок кучи: phase — одно из ${HEAP_PHASES.join(", ")}`);
+  }
+  if (typeof obj.operation !== "string") {
+    throw new Error("снимок кучи: поле operation должно быть строкой");
+  }
+
+  let compare: HeapCompareData | null = null;
+  if (obj.compare !== null) {
+    if (obj.compare === undefined || typeof obj.compare !== "object") {
+      throw new Error("снимок кучи: compare должен быть null или объектом {a, b, itemA, itemB, less}");
+    }
+    const raw = obj.compare as Record<string, unknown>;
+    const a = heapInt(raw.a, "compare.a");
+    const b = heapInt(raw.b, "compare.b");
+    if (a < 0 || a >= items.length || b < 0 || b >= items.length) {
+      throw new Error("снимок кучи: индексы compare должны указывать в массив");
+    }
+    const itemA = asHeapPair(raw.itemA, "compare.itemA");
+    const itemB = asHeapPair(raw.itemB, "compare.itemB");
+    if (!sameHeapPair(itemA, items[a]) || !sameHeapPair(itemB, items[b])) {
+      throw new Error("снимок кучи: значения compare не совпадают с элементами массива");
+    }
+    if (typeof raw.less !== "boolean") {
+      throw new Error("снимок кучи: поле compare.less должно быть булевым");
+    }
+    compare = { a, b, itemA, itemB, less: raw.less };
+  }
+
+  let swap: HeapSwapData | null = null;
+  if (obj.swap !== null) {
+    if (obj.swap === undefined || typeof obj.swap !== "object") {
+      throw new Error("снимок кучи: swap должен быть null или объектом {a, b, itemA, itemB}");
+    }
+    const raw = obj.swap as Record<string, unknown>;
+    const a = heapInt(raw.a, "swap.a");
+    const b = heapInt(raw.b, "swap.b");
+    if (a < 0 || a >= items.length || b < 0 || b >= items.length) {
+      throw new Error("снимок кучи: индексы swap должны указывать в массив");
+    }
+    const itemA = asHeapPair(raw.itemA, "swap.itemA");
+    const itemB = asHeapPair(raw.itemB, "swap.itemB");
+    // Снимок обмена — состояние после обмена: значения переехали местами.
+    if (!sameHeapPair(itemA, items[b]) || !sameHeapPair(itemB, items[a])) {
+      throw new Error("снимок кучи: значения swap не совпадают с обменянными элементами массива");
+    }
+    swap = { a, b, itemA, itemB };
+  }
+  if (compare !== null && swap !== null) {
+    throw new Error("снимок кучи: шаг не может быть одновременно сравнением и обменом");
+  }
+
+  let extracted: HeapPair | null = null;
+  if (obj.extracted !== null) {
+    if (obj.extracted === undefined) {
+      throw new Error("снимок кучи: поле extracted обязательно (null — шаг без извлечения)");
+    }
+    extracted = asHeapPair(obj.extracted, "extracted");
+  }
+
+  return { ...obj, compare, swap, extracted } as unknown as HeapSnapshot;
+}
+
+/** Является ли кадр снимком min-кучи с допустимыми полями. */
+export function isHeapFrame(frame: Frame): boolean {
+  if (frame.kind !== KIND_HEAP) return false;
+  try {
+    asHeapSnapshot(frame.data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Русские подписи фаз операции min-кучи. */
+const HEAP_PHASE_LABELS: Record<string, string> = {
+  push: "вставка",
+  "sift-up": "просеивание вверх (sift up)",
+  "sift-down": "просеивание вниз (sift down)",
+  pop: "извлечение минимума",
+};
+
+/** Пара для подписи: «priority: value». */
+function heapPairLabel(pair: HeapPair): string {
+  return `${pair.priority}: ${pair.value}`;
+}
+
+/**
+ * Ветка kind="heap": рисует массив и соответствующее полное бинарное дерево
+ * (кадр самодостаточен — перерисовывается целиком). Подсветки: active —
+ * активный индекс шага, compare — сравниваемая пара, swap — обменянная
+ * пара. Извлечённый минимум и фаза операции — отдельными строками.
+ */
+function renderHeap(snap: HeapSnapshot, containerEl: HTMLElement): void {
+  const wrap = document.createElement("div");
+  wrap.className = "heap";
+
+  const caption = document.createElement("div");
+  caption.className = "operation";
+  caption.textContent =
+    snap.operation === "" ? "Исходное состояние" : `Шаг: ${snap.operation}`;
+  wrap.appendChild(caption);
+
+  if (snap.phase !== "") {
+    const phase = document.createElement("div");
+    phase.className = "heap-phase";
+    phase.textContent = `Фаза: ${HEAP_PHASE_LABELS[snap.phase]}`;
+    phase.dataset.phase = snap.phase;
+    wrap.appendChild(phase);
+  }
+  if (snap.extracted !== null) {
+    const extracted = document.createElement("div");
+    extracted.className = "heap-extracted";
+    extracted.textContent = `Извлечён минимум: ${heapPairLabel(snap.extracted)}`;
+    extracted.dataset.priority = String(snap.extracted.priority);
+    extracted.dataset.value = String(snap.extracted.value);
+    wrap.appendChild(extracted);
+  }
+  if (snap.compare !== null) {
+    const compare = document.createElement("div");
+    compare.className = "heap-compare";
+    compare.textContent = `Сравнение индексов ${snap.compare.a} и ${snap.compare.b}: ${heapPairLabel(
+      snap.compare.itemA,
+    )} ${snap.compare.less ? "меньше" : "не меньше"} ${heapPairLabel(snap.compare.itemB)}`;
+    compare.dataset.a = String(snap.compare.a);
+    compare.dataset.b = String(snap.compare.b);
+    compare.dataset.less = String(snap.compare.less);
+    wrap.appendChild(compare);
+  }
+  if (snap.swap !== null) {
+    const swap = document.createElement("div");
+    swap.className = "heap-swap";
+    swap.textContent = `Обмен индексов ${snap.swap.a} и ${snap.swap.b}: ${heapPairLabel(
+      snap.swap.itemA,
+    )} ↔ ${heapPairLabel(snap.swap.itemB)}`;
+    swap.dataset.a = String(snap.swap.a);
+    swap.dataset.b = String(snap.swap.b);
+    wrap.appendChild(swap);
+  }
+
+  const compareSet = new Set(snap.compare === null ? [] : [snap.compare.a, snap.compare.b]);
+  const swapSet = new Set(snap.swap === null ? [] : [snap.swap.a, snap.swap.b]);
+
+  const treeLabel = document.createElement("div");
+  treeLabel.className = "heap-label";
+  treeLabel.textContent = "Полное бинарное дерево:";
+  wrap.appendChild(treeLabel);
+
+  if (snap.items.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "heap-empty";
+    empty.textContent = "Куча пустая";
+    wrap.appendChild(empty);
+  } else {
+    const tree = document.createElement("div");
+    tree.className = "heap-tree";
+    tree.appendChild(heapTreeNode(snap, 0, compareSet, swapSet));
+    wrap.appendChild(tree);
+  }
+
+  const arrayLabel = document.createElement("div");
+  arrayLabel.className = "heap-label";
+  arrayLabel.textContent = "Внутренний массив (индекс → priority: value):";
+  wrap.appendChild(arrayLabel);
+
+  const array = document.createElement("div");
+  array.className = "heap-array";
+  snap.items.forEach((item) => {
+    const cell = document.createElement("div");
+    cell.className = "cell heap-cell";
+    cell.dataset.index = String(item.index);
+    cell.dataset.priority = String(item.priority);
+    cell.dataset.value = String(item.value);
+    const indexLabel = document.createElement("span");
+    indexLabel.className = "heap-index";
+    indexLabel.textContent = `#${item.index}`;
+    const pairLabel = document.createElement("span");
+    pairLabel.className = "heap-pair";
+    pairLabel.textContent = heapPairLabel(item);
+    cell.appendChild(indexLabel);
+    cell.appendChild(pairLabel);
+    if (snap.active === item.index) cell.classList.add("active");
+    if (compareSet.has(item.index)) cell.classList.add("compare");
+    if (swapSet.has(item.index)) cell.classList.add("swap");
+    array.appendChild(cell);
+  });
+  wrap.appendChild(array);
+
+  containerEl.replaceChildren(wrap);
+}
+
+/** Узел полного бинарного дерева кучи с ветками L/R по индексам массива. */
+function heapTreeNode(
+  snap: HeapSnapshot,
+  index: number,
+  compareSet: Set<number>,
+  swapSet: Set<number>,
+): HTMLElement {
+  const node = snap.tree[index] as HeapNodeData;
+  const block = document.createElement("div");
+  block.className = "heap-tree-node-block";
+
+  const cell = document.createElement("div");
+  cell.className = "cell heap-tree-node";
+  cell.dataset.index = String(node.index);
+  cell.dataset.priority = String(node.priority);
+  cell.dataset.value = String(node.value);
+  const indexLabel = document.createElement("span");
+  indexLabel.className = "heap-index";
+  indexLabel.textContent = `#${node.index}`;
+  const pairLabel = document.createElement("span");
+  pairLabel.className = "heap-pair";
+  pairLabel.textContent = heapPairLabel(node);
+  cell.appendChild(indexLabel);
+  cell.appendChild(pairLabel);
+  if (snap.active === node.index) cell.classList.add("active");
+  if (compareSet.has(node.index)) cell.classList.add("compare");
+  if (swapSet.has(node.index)) cell.classList.add("swap");
+  block.appendChild(cell);
+
+  if (node.left >= 0 || node.right >= 0) {
+    const children = document.createElement("div");
+    children.className = "heap-tree-children";
+    if (node.left >= 0) {
+      children.appendChild(heapTreeBranch(snap, node.left, "L", compareSet, swapSet));
+    }
+    if (node.right >= 0) {
+      children.appendChild(heapTreeBranch(snap, node.right, "R", compareSet, swapSet));
+    }
+    block.appendChild(children);
+  }
+  return block;
+}
+
+/** Ветка дерева кучи: метка L/R и вложенный узел. */
+function heapTreeBranch(
+  snap: HeapSnapshot,
+  child: number,
+  side: string,
+  compareSet: Set<number>,
+  swapSet: Set<number>,
+): HTMLElement {
+  const branch = document.createElement("div");
+  branch.className = "heap-tree-branch";
+  const label = document.createElement("div");
+  label.className = "heap-tree-branch-label";
+  label.textContent = side;
+  branch.appendChild(label);
+  branch.appendChild(heapTreeNode(snap, child, compareSet, swapSet));
+  return branch;
+}
+
+/**
  * Отрисовать кадр в DOM. Возвращает true, если кадр был отрисован;
  * false — если kind не поддерживается (тогда узлы остаются нетронутыми).
  */
@@ -1711,6 +2070,12 @@ export function renderFrame(
     const snap = asGraphSnapshot(frame.data);
     explanationEl.textContent = frame.explanation;
     renderGraph(snap, arrayEl);
+    return true;
+  }
+  if (frame.kind === KIND_HEAP) {
+    const snap = asHeapSnapshot(frame.data);
+    explanationEl.textContent = frame.explanation;
+    renderHeap(snap, arrayEl);
     return true;
   }
   if (frame.kind === KIND_STRUCTURE) {
