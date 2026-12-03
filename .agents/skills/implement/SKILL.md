@@ -16,5 +16,5 @@ Git policy for this repo:
 
 - Verify with `git branch --show-current` that you are on your own `ticket/...` branch before making changes.
 - After the relevant checks pass, commit locally to that ticket branch.
-- Push only with explicit user permission approval; never force push.
-- Never merge to `main`, delete branches, or clean worktrees — those belong to the human and the orchestrator after a confirmed merge.
+- Do not push: the orchestrator publishes the ticket branch after Ч4. Never force push.
+- Never merge to `main`, delete branches, or clean worktrees — those belong to the human and the orchestrator after a confirmed PR merge.
