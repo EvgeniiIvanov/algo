@@ -284,6 +284,13 @@ func heapPhaseOf(t *testing.T, f frame.Frame) string {
 	return phase
 }
 
+// heapActiveOf — активный индекс шага кадра.
+func heapActiveOf(t *testing.T, f frame.Frame) int {
+	t.Helper()
+
+	return heapNum(t, f, heapData(t, f)["active"], "active")
+}
+
 // TestRunHeapSequence — известный сценарий: вставки по порядку ввода, затем
 // извлечения минимума до пустоты. Проверяются исходный кадр, вставка,
 // sift up, сравнение, обмен, последовательность извлечений и пустой финал.
@@ -338,12 +345,69 @@ func TestRunHeapSequence(t *testing.T) {
 	if a, b := int(compare["a"].(float64)), int(compare["b"].(float64)); a != 1 || b != 0 || compare["less"] != true {
 		t.Fatalf("кадр шага 5: compare = %v, ожидается A=1, B=0, less=true", compare)
 	}
+	// На sift-up сравнении активен элемент A — тот, который поднимается.
+	if active := heapActiveOf(t, frames[4]); active != 1 {
+		t.Fatalf("кадр шага 5: active = %d, ожидается 1 (A сравнения sift-up)", active)
+	}
 	swap := heapData(t, frames[5])["swap"].(map[string]any)
 	if a, b := int(swap["a"].(float64)), int(swap["b"].(float64)); a != 1 || b != 0 {
 		t.Fatalf("кадр шага 6: swap = %v, ожидается A=1, B=0", swap)
 	}
+	// После sift-up обмена активен B — новое место поднятого элемента.
+	if active := heapActiveOf(t, frames[5]); active != 0 {
+		t.Fatalf("кадр шага 6: active = %d, ожидается 0 (B обмена sift-up)", active)
+	}
 	if _, priority, value := heapItemPair(t, frames[5], heapData(t, frames[5])["items"].([]any)[0], "items[0]"); priority != 3 || value != 2 {
 		t.Fatalf("кадр шага 6: корень после обмена = (%d, %d), ожидается (3, 2)", priority, value)
+	}
+
+	// Первое извлечение (шаги 19–23) запускает sift down: сначала
+	// сравниваются дети корня, затем выбранный ребёнок — с родителем.
+	// A сравнения детей — правый ребёнок, B — левый; в этой ветке меньшим
+	// остаётся левый ребёнок (less=false), он и активен.
+	childCompare := frames[20]
+	if phase := heapPhaseOf(t, childCompare); phase != render.HeapPhaseSiftDown {
+		t.Fatalf("кадр шага 21: phase = %q, ожидается sift-down", phase)
+	}
+	compareChildren := heapData(t, childCompare)["compare"].(map[string]any)
+	if a, b := int(compareChildren["a"].(float64)), int(compareChildren["b"].(float64)); a != 2 || b != 1 || compareChildren["less"] != false {
+		t.Fatalf("кадр шага 21: compare детей = %v, ожидается A=2 (правый), B=1 (левый), less=false", compareChildren)
+	}
+	if active := heapActiveOf(t, childCompare); active != 1 {
+		t.Fatalf("кадр шага 21: active = %d, ожидается 1 (выбранный левый ребёнок B)", active)
+	}
+	for _, substring := range []string{"правый", "не меньше левого", "меньшим остаётся левый"} {
+		if !strings.Contains(childCompare.Explanation, substring) {
+			t.Fatalf("кадр шага 21: пояснение = %q, ожидается упоминание %q", childCompare.Explanation, substring)
+		}
+	}
+
+	// Сравнение выбранного ребёнка с родителем: A — ребёнок, B — родитель;
+	// активен родитель B, который будет опущен обменом.
+	parentCompare := frames[21]
+	if phase := heapPhaseOf(t, parentCompare); phase != render.HeapPhaseSiftDown {
+		t.Fatalf("кадр шага 22: phase = %q, ожидается sift-down", phase)
+	}
+	compareParent := heapData(t, parentCompare)["compare"].(map[string]any)
+	if a, b := int(compareParent["a"].(float64)), int(compareParent["b"].(float64)); a != 1 || b != 0 || compareParent["less"] != true {
+		t.Fatalf("кадр шага 22: compare родителя = %v, ожидается A=1 (ребёнок), B=0 (родитель), less=true", compareParent)
+	}
+	if active := heapActiveOf(t, parentCompare); active != 0 {
+		t.Fatalf("кадр шага 22: active = %d, ожидается 0 (родитель B)", active)
+	}
+
+	// Sift-down обмен: A — ребёнок, B — родитель; после обмена активен A —
+	// новое место опущенного родителя.
+	parentSwap := frames[22]
+	if phase := heapPhaseOf(t, parentSwap); phase != render.HeapPhaseSiftDown {
+		t.Fatalf("кадр шага 23: phase = %q, ожидается sift-down", phase)
+	}
+	swapParent := heapData(t, parentSwap)["swap"].(map[string]any)
+	if a, b := int(swapParent["a"].(float64)), int(swapParent["b"].(float64)); a != 1 || b != 0 {
+		t.Fatalf("кадр шага 23: swap = %v, ожидается A=1, B=0", swapParent)
+	}
+	if active := heapActiveOf(t, parentSwap); active != 1 {
+		t.Fatalf("кадр шага 23: active = %d, ожидается 1 (A обмена sift-down)", active)
 	}
 
 	// Извлечения идут в порядке (priority, value) до пустого состояния.
