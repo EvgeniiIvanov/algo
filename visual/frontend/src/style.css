@@ -1095,3 +1095,93 @@ code {
   color: white;
   transform: scale(1.05);
 }
+
+/* Дейкстра: взвешенный граф и панели состояния. Холст и рёбра
+   переиспользуют стили графа; подписи весов и панели — свои. */
+.dijkstra .dijkstra-mode,
+.dijkstra .dijkstra-result,
+.dijkstra .dijkstra-path,
+.dijkstra .dijkstra-edge-check,
+.dijkstra .dijkstra-entry,
+.dijkstra .dijkstra-processed {
+  margin: 4px 0;
+  font-size: 14px;
+}
+
+.dijkstra .dijkstra-result {
+  font-weight: 600;
+}
+
+.dijkstra .dijkstra-path {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.dijkstra .dijkstra-edge-check[data-relaxed="true"] {
+  color: #047857;
+  font-weight: 600;
+}
+
+.dijkstra .dijkstra-entry[data-stale="true"] {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.dijkstra .dijkstra-weight {
+  font-size: 3.2px;
+  font-weight: 700;
+  fill: var(--fg);
+  paint-order: stroke;
+  stroke: white;
+  stroke-width: 0.8px;
+  pointer-events: none;
+}
+
+.dijkstra .dijkstra-distances {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+
+.dijkstra .dijkstra-distances .graph-representation-label {
+  flex-basis: 100%;
+}
+
+.dijkstra .dijkstra-dist-item {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+
+.dijkstra .dijkstra-heap {
+  margin-top: 8px;
+}
+
+.dijkstra .dijkstra-heap-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dijkstra .dijkstra-heap-item {
+  width: auto;
+  min-width: 52px;
+  height: auto;
+  min-height: 34px;
+  padding: 4px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.dijkstra .dijkstra-heap-empty {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.dijkstra .graph-edge.active[data-state="relaxed"] {
+  stroke: #047857;
+}
+
+.dijkstra .graph-edge.active[data-state="unchanged"] {
+  stroke: #b45309;
+}

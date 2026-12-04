@@ -27,6 +27,7 @@
             <option value="trie">Префиксное дерево (Trie)</option>
             <option value="graph">Граф: DFS, BFS и циклы</option>
             <option value="heap">Min-куча: вставки и извлечения</option>
+            <option value="dijkstra">Дейкстра: взвешенный кратчайший путь</option>
             <option value="bubble-sort">Сортировка пузырьком</option>
             <option value="selection-sort">Сортировка выбором</option>
             <option value="insertion-sort">Сортировка вставками</option>
@@ -200,6 +201,35 @@ insert кот</textarea>
 8 3
 1 4
 4 5</textarea>
+          </label>
+        </div>
+        <div id="dijkstra-inputs" class="inputs" hidden>
+          <label>
+            Число вершин (1..20)
+            <input id="dijkstra-vertices" type="text" value="5" />
+          </label>
+          <label>
+            Рёбра: «u v weight» по одной на строку (пусто — без рёбер; веса 0..1000)
+            <textarea id="dijkstra-edges" rows="6">0 1 10
+0 2 1
+2 1 1
+1 3 2
+2 3 4</textarea>
+          </label>
+          <label>
+            Ориентированный граф?
+            <select id="dijkstra-directed">
+              <option value="false">Нет (неориентированный)</option>
+              <option value="true">Да (ориентированный)</option>
+            </select>
+          </label>
+          <label>
+            Стартовая вершина
+            <input id="dijkstra-start" type="text" value="0" />
+          </label>
+          <label>
+            Целевая вершина (необязательно; пусто — только расстояния)
+            <input id="dijkstra-target" type="text" value="3" />
           </label>
         </div>
         <button id="run" type="button">Запустить</button>

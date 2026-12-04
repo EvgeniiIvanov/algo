@@ -8,6 +8,7 @@
 
 import type { GraphScenario } from "./graph";
 import type { HeapItemInput } from "./heap";
+import type { DijkstraScenario } from "./dijkstra";
 import type { Frame } from "./types";
 
 /** Один кадр из SSE-порции. Бросает Error, если данных нет или JSON кривой. */
@@ -229,6 +230,25 @@ export function buildHeapRunURL(items: HeapItemInput[]): string {
     items: items.map((item) => `${item.priority} ${item.value}`).join("\n"),
   });
   return runURL("heap", params);
+}
+
+/**
+ * Построить URL запуска Run Дейкстры: число вершин, рёбра тройками
+ * «u v weight» по одной на строку (URLSearchParams кодирует перевод
+ * строки), режим графа, старт и необязательная цель. Сценарий уже разобран
+ * и валидирован на фронте (dijkstra.ts); здесь только сериализация.
+ */
+export function buildDijkstraRunURL(scenario: DijkstraScenario): string {
+  const params = new URLSearchParams({
+    vertices: String(scenario.vertices),
+    edges: scenario.edges.map((e) => `${e.u} ${e.v} ${e.weight}`).join("\n"),
+    directed: String(scenario.directed),
+    start: String(scenario.start),
+  });
+  if (scenario.target !== null) {
+    params.set("target", String(scenario.target));
+  }
+  return runURL("dijkstra", params);
 }
 
 /**

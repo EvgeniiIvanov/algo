@@ -4,7 +4,7 @@
 
 **Blocked by:** 52 (нужны `WeightedGraph`, результат и события Дейкстры).
 
-**Status:** planned
+**Status:** in progress
 
 Спека: `docs/SPEC.md`, модуль «Куча и алгоритм Дейкстры».
 
