@@ -8,6 +8,7 @@ import { createStream } from "./stream";
 import { renderFrame } from "./render";
 import {
   buildBSTRunURL,
+  buildDijkstraRunURL,
   buildGraphRunURL,
   buildHashTableRunURL,
   buildHeapRunURL,
@@ -39,6 +40,7 @@ import { parseTreeInput, parseTreeOrder } from "./tree";
 import { checkTrieNodeLimit, parseTrieScenario } from "./trie";
 import { parseGraphScenario } from "./graph";
 import { parseHeapItems } from "./heap";
+import { parseDijkstraScenario } from "./dijkstra";
 import type { Frame } from "./types";
 
 const ALGORITHMS = [
@@ -53,6 +55,7 @@ const ALGORITHMS = [
   "trie",
   "graph",
   "heap",
+  "dijkstra",
   // Маршруты сортировок — канонический список из sse.ts.
   ...SORT_ALGORITHMS,
 ] as const;
@@ -92,6 +95,11 @@ function init(): void {
   const graphTargetEl = getElement<HTMLInputElement>("graph-target");
   const graphTargetFieldEl = getElement<HTMLElement>("graph-target-field");
   const heapItemsEl = getElement<HTMLTextAreaElement>("heap-items");
+  const dijkstraVerticesEl = getElement<HTMLInputElement>("dijkstra-vertices");
+  const dijkstraEdgesEl = getElement<HTMLTextAreaElement>("dijkstra-edges");
+  const dijkstraDirectedEl = getElement<HTMLSelectElement>("dijkstra-directed");
+  const dijkstraStartEl = getElement<HTMLInputElement>("dijkstra-start");
+  const dijkstraTargetEl = getElement<HTMLInputElement>("dijkstra-target");
   const binarySearchInputsEl = getElement<HTMLElement>("binary-search-inputs");
   const stackInputsEl = getElement<HTMLElement>("stack-inputs");
   const queueInputsEl = getElement<HTMLElement>("queue-inputs");
@@ -104,6 +112,7 @@ function init(): void {
   const trieInputsEl = getElement<HTMLElement>("trie-inputs");
   const graphInputsEl = getElement<HTMLElement>("graph-inputs");
   const heapInputsEl = getElement<HTMLElement>("heap-inputs");
+  const dijkstraInputsEl = getElement<HTMLElement>("dijkstra-inputs");
   const runEl = getElement<HTMLButtonElement>("run");
   const playerEl = getElement<HTMLElement>("player");
   const stepBackEl = getElement<HTMLButtonElement>("step-back");
@@ -140,6 +149,7 @@ function init(): void {
     trieInputsEl.hidden = algorithm !== "trie";
     graphInputsEl.hidden = algorithm !== "graph";
     heapInputsEl.hidden = algorithm !== "heap";
+    dijkstraInputsEl.hidden = algorithm !== "dijkstra";
     syncGraphModeFields();
   };
   algorithmEl.addEventListener("change", syncInputs);
@@ -228,6 +238,17 @@ function init(): void {
         // разобранный и сериализованный сценарий.
         const items = parseHeapItems(heapItemsEl.value);
         url = buildHeapRunURL(items);
+      } else if (algorithm === "dijkstra") {
+        // Вход проверяем до Run зеркально с сервером: поля, диапазоны и
+        // лимиты; на сервер уходит разобранный и сериализованный сценарий.
+        const scenario = parseDijkstraScenario({
+          vertices: dijkstraVerticesEl.value,
+          edges: dijkstraEdgesEl.value,
+          directed: dijkstraDirectedEl.value,
+          start: dijkstraStartEl.value,
+          target: dijkstraTargetEl.value,
+        });
+        url = buildDijkstraRunURL(scenario);
       } else if (isSortAlgorithm(algorithm)) {
         const values = parseSortValues(sortValuesEl.value);
         url = buildSortRunURL(algorithm, values);

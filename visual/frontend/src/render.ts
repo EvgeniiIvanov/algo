@@ -18,6 +18,7 @@
 
 import {
   KIND_ARRAY,
+  KIND_DIJKSTRA,
   KIND_GRAPH,
   KIND_HASH_TABLE,
   KIND_HEAP,
@@ -31,6 +32,9 @@ import {
   TRIE_EDGE_STATES,
   TRIE_RESULT_VALUES,
   type ArraySnapshot,
+  type DijkstraEdgeCheck,
+  type DijkstraHeapEntry,
+  type DijkstraSnapshot,
   type Frame,
   type GraphEdgeCheck,
   type GraphSnapshot,
@@ -2046,9 +2050,509 @@ function heapTreeBranch(
 }
 
 /**
- * Отрисовать кадр в DOM. Возвращает true, если кадр был отрисован;
- * false — если kind не поддерживается (тогда узлы остаются нетронутыми).
+ * Ветка kind="dijkstra": снимок Дейкстры маршрута /api/run/dijkstra
+ * (зеркало render.DijkstraSnapshot). Взвешенная топология и список
+ * смежности копируются в каждый кадр; состояние шага — расстояния, предки,
+ * порядок обработки, активная вершина/ребро с исходом релаксации,
+ * актуальная/устаревшая запись кучи, очередь пар (distance, vertex), путь и
+ * итог.
  */
+
+/** Проверка целого поля снимка Дейкстры. */
+function dijkstraInt(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    throw new Error(`снимок Дейкстры: поле ${field} должно быть целым числом`);
+  }
+  return value;
+}
+
+/** Внутренний помощник: бросает, если снимок не похож на снимок Дейкстры. */
+function asDijkstraSnapshot(data: unknown): DijkstraSnapshot {
+  if (data === null || typeof data !== "object") {
+    throw new Error("снимок не объект");
+  }
+  const obj = data as Record<string, unknown>;
+  if (typeof obj.directed !== "boolean") {
+    throw new Error("снимок Дейкстры: поле directed должно быть булевым");
+  }
+  if (!Array.isArray(obj.vertices)) {
+    throw new Error("снимок Дейкстры: поле vertices должно быть массивом");
+  }
+  const ids = new Set<number>();
+  for (const v of obj.vertices) {
+    if (v === null || typeof v !== "object") {
+      throw new Error("снимок Дейкстры: каждая вершина — объект {id, x, y}");
+    }
+    const vertex = v as Record<string, unknown>;
+    const id = dijkstraInt(vertex.id, "vertices.id");
+    if (id < 0) {
+      throw new Error("снимок Дейкстры: id вершины должен быть неотрицательным целым");
+    }
+    if (ids.has(id)) {
+      throw new Error("снимок Дейкстры: идентификаторы вершин должны быть уникальными");
+    }
+    ids.add(id);
+    for (const field of ["x", "y"] as const) {
+      if (typeof vertex[field] !== "number" || !Number.isFinite(vertex[field] as number)) {
+        throw new Error(`снимок Дейкстры: поле ${field} вершины должно быть конечным числом`);
+      }
+    }
+  }
+  for (let i = 0; i < ids.size; i++) {
+    if (!ids.has(i)) {
+      throw new Error("снимок Дейкстры: вершины должны быть пронумерованы подряд 0..n-1");
+    }
+  }
+  const n = ids.size;
+
+  if (typeof obj.start !== "number" || !Number.isInteger(obj.start) || !ids.has(obj.start)) {
+    throw new Error("снимок Дейкстры: поле start должно быть идентификатором вершины");
+  }
+  if (
+    typeof obj.target !== "number" ||
+    !Number.isInteger(obj.target) ||
+    !(obj.target === -1 || ids.has(obj.target))
+  ) {
+    throw new Error("снимок Дейкстры: поле target должно быть идентификатором вершины или -1");
+  }
+
+  if (!Array.isArray(obj.edges)) {
+    throw new Error("снимок Дейкстры: поле edges должно быть массивом");
+  }
+  for (const e of obj.edges) {
+    if (e === null || typeof e !== "object") {
+      throw new Error("снимок Дейкстры: каждое ребро — объект {from, to, weight}");
+    }
+    const edge = e as Record<string, unknown>;
+    for (const field of ["from", "to"] as const) {
+      if (
+        typeof edge[field] !== "number" ||
+        !Number.isInteger(edge[field]) ||
+        !ids.has(edge[field] as number)
+      ) {
+        throw new Error(`снимок Дейкстры: поле ${field} ребра должно быть идентификатором вершины`);
+      }
+    }
+    if (dijkstraInt(edge.weight, "edges.weight") < 0) {
+      throw new Error("снимок Дейкстры: вес ребра должен быть неотрицательным целым");
+    }
+  }
+
+  if (!Array.isArray(obj.adjacencyList) || obj.adjacencyList.length !== n) {
+    throw new Error(
+      "снимок Дейкстры: поле adjacencyList должно быть массивом длины числа вершин",
+    );
+  }
+  for (const row of obj.adjacencyList) {
+    if (!Array.isArray(row)) {
+      throw new Error("снимок Дейкстры: каждая строка списка смежности должна быть массивом");
+    }
+    let prev = -1;
+    for (const entry of row) {
+      if (entry === null || typeof entry !== "object") {
+        throw new Error("снимок Дейкстры: запись списка смежности — объект {vertex, weight}");
+      }
+      const adj = entry as Record<string, unknown>;
+      const vertex = dijkstraInt(adj.vertex, "adjacencyList.vertex");
+      if (!ids.has(vertex)) {
+        throw new Error("снимок Дейкстры: сосед должен быть идентификатором вершины");
+      }
+      if (vertex <= prev) {
+        throw new Error(
+          "снимок Дейкстры: соседи в списке смежности должны идти по возрастанию номеров",
+        );
+      }
+      prev = vertex;
+      if (dijkstraInt(adj.weight, "adjacencyList.weight") < 0) {
+        throw new Error("снимок Дейкстры: вес в списке смежности должен быть неотрицательным целым");
+      }
+    }
+  }
+
+  if (!Array.isArray(obj.dist) || obj.dist.length !== n) {
+    throw new Error("снимок Дейкстры: поле dist должно быть массивом длины числа вершин");
+  }
+  for (const d of obj.dist) {
+    if (typeof d !== "number" || !Number.isInteger(d) || d < -1) {
+      throw new Error("снимок Дейкстры: значения dist — целые не меньше -1 (-1 — не достигнута)");
+    }
+  }
+
+  if (!Array.isArray(obj.prev) || obj.prev.length !== n) {
+    throw new Error("снимок Дейкстры: поле prev должно быть массивом длины числа вершин");
+  }
+  for (const p of obj.prev) {
+    if (typeof p !== "number" || !Number.isInteger(p) || !(p === -1 || ids.has(p))) {
+      throw new Error("снимок Дейкстры: предок — идентификатор вершины или -1");
+    }
+  }
+
+  if (!Array.isArray(obj.processed)) {
+    throw new Error("снимок Дейкстры: поле processed должно быть массивом");
+  }
+  const processedSeen = new Set<number>();
+  for (const v of obj.processed) {
+    if (typeof v !== "number" || !Number.isInteger(v) || !ids.has(v)) {
+      throw new Error("снимок Дейкстры: обработанные вершины — идентификаторы вершин");
+    }
+    if (processedSeen.has(v)) {
+      throw new Error("снимок Дейкстры: вершина обрабатывается не более одного раза");
+    }
+    processedSeen.add(v);
+  }
+
+  const active = dijkstraInt(obj.active, "active");
+  if (active !== -1 && !ids.has(active)) {
+    throw new Error("снимок Дейкстры: поле active должно быть идентификатором вершины или -1");
+  }
+
+  let edgeCheck: DijkstraEdgeCheck | null = null;
+  if (obj.edgeCheck !== null) {
+    if (obj.edgeCheck === undefined || typeof obj.edgeCheck !== "object") {
+      throw new Error(
+        "снимок Дейкстры: поле edgeCheck должно быть null или объектом {from, to, weight, candidate, relaxed}",
+      );
+    }
+    const check = obj.edgeCheck as Record<string, unknown>;
+    for (const field of ["from", "to"] as const) {
+      if (
+        typeof check[field] !== "number" ||
+        !Number.isInteger(check[field]) ||
+        !ids.has(check[field] as number)
+      ) {
+        throw new Error(
+          `снимок Дейкстры: поле ${field} edgeCheck должно быть идентификатором вершины`,
+        );
+      }
+    }
+    const weight = dijkstraInt(check.weight, "edgeCheck.weight");
+    const candidate = dijkstraInt(check.candidate, "edgeCheck.candidate");
+    if (weight < 0 || candidate < 0) {
+      throw new Error("снимок Дейкстры: weight и candidate релаксации неотрицательны");
+    }
+    if (typeof check.relaxed !== "boolean") {
+      throw new Error("снимок Дейкстры: поле edgeCheck.relaxed должно быть булевым");
+    }
+    edgeCheck = {
+      from: check.from as number,
+      to: check.to as number,
+      weight,
+      candidate,
+      relaxed: check.relaxed,
+    };
+  }
+
+  let entry: DijkstraSnapshot["entry"] = null;
+  if (obj.entry !== null) {
+    if (obj.entry === undefined || typeof obj.entry !== "object") {
+      throw new Error(
+        "снимок Дейкстры: поле entry должно быть null или объектом {distance, vertex, stale}",
+      );
+    }
+    const raw = obj.entry as Record<string, unknown>;
+    const distance = dijkstraInt(raw.distance, "entry.distance");
+    const vertex = dijkstraInt(raw.vertex, "entry.vertex");
+    if (distance < 0 || !ids.has(vertex)) {
+      throw new Error("снимок Дейкстры: запись кучи требует неотрицательного distance и вершины");
+    }
+    if (typeof raw.stale !== "boolean") {
+      throw new Error("снимок Дейкстры: поле entry.stale должно быть булевым");
+    }
+    entry = { distance, vertex, stale: raw.stale };
+  }
+
+  if (!Array.isArray(obj.heap)) {
+    throw new Error("снимок Дейкстры: поле heap должно быть массивом");
+  }
+  const heap: DijkstraHeapEntry[] = [];
+  for (const item of obj.heap) {
+    if (item === null || typeof item !== "object") {
+      throw new Error("снимок Дейкстры: запись кучи — объект {distance, vertex}");
+    }
+    const raw = item as Record<string, unknown>;
+    const distance = dijkstraInt(raw.distance, "heap.distance");
+    const vertex = dijkstraInt(raw.vertex, "heap.vertex");
+    if (distance < 0 || !ids.has(vertex)) {
+      throw new Error("снимок Дейкстры: запись кучи требует неотрицательного distance и вершины");
+    }
+    heap.push({ distance, vertex });
+  }
+
+  if (!Array.isArray(obj.path)) {
+    throw new Error("снимок Дейкстры: поле path должно быть массивом");
+  }
+  for (const v of obj.path) {
+    if (typeof v !== "number" || !Number.isInteger(v) || !ids.has(v)) {
+      throw new Error("снимок Дейкстры: путь состоит из идентификаторов вершин");
+    }
+  }
+
+  if (typeof obj.operation !== "string") {
+    throw new Error("снимок Дейкстры: поле operation должно быть строкой");
+  }
+  if (typeof obj.result !== "string") {
+    throw new Error("снимок Дейкстры: поле result должно быть строкой");
+  }
+
+  return { ...obj, edgeCheck, entry, heap } as unknown as DijkstraSnapshot;
+}
+
+/** Является ли кадр снимком Дейкстры с допустимыми полями. */
+export function isDijkstraFrame(frame: Frame): boolean {
+  if (frame.kind !== KIND_DIJKSTRA) return false;
+  try {
+    asDijkstraSnapshot(frame.data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ветка kind="dijkstra": рисует взвешенную топологию на круговой раскладке,
+ * подсветки активной вершины/ребра, путь, а также панели расстояний и
+ * предков, порядка обработки, записи кучи и очереди приоритетов. Кадр
+ * самодостаточен — перерисовывается целиком.
+ */
+function renderDijkstra(snap: DijkstraSnapshot, containerEl: HTMLElement): void {
+  const wrap = document.createElement("div");
+  wrap.className = "dijkstra";
+
+  const caption = document.createElement("div");
+  caption.className = "operation";
+  caption.textContent =
+    snap.operation === "" ? "Исходное состояние" : `Шаг: ${snap.operation}`;
+  wrap.appendChild(caption);
+
+  const mode = document.createElement("div");
+  mode.className = "dijkstra-mode";
+  const targetNote = snap.target >= 0 ? ` · цель: ${snap.target}` : "";
+  mode.textContent = `Дейкстра · граф ${snap.directed ? "ориентированный" : "неориентированный"} · старт: ${snap.start}${targetNote}`;
+  wrap.appendChild(mode);
+
+  if (snap.result !== "") {
+    const result = document.createElement("div");
+    result.className = "dijkstra-result";
+    result.textContent = `Результат: ${snap.result}`;
+    result.dataset.result = snap.result;
+    wrap.appendChild(result);
+  }
+
+  if (snap.path.length > 0) {
+    const path = document.createElement("div");
+    path.className = "dijkstra-path";
+    path.textContent = `Кратчайший путь: ${snap.path.join(" → ")}`;
+    wrap.appendChild(path);
+  }
+
+  if (snap.edgeCheck !== null) {
+    const edge = document.createElement("div");
+    edge.className = "dijkstra-edge-check";
+    edge.textContent = `Релаксация ребра ${snap.edgeCheck.from}→${snap.edgeCheck.to} (вес ${snap.edgeCheck.weight}): кандидат ${snap.edgeCheck.candidate} — ${snap.edgeCheck.relaxed ? "улучшение, расстояние и предок обновлены" : "без изменений"}`;
+    edge.dataset.relaxed = String(snap.edgeCheck.relaxed);
+    wrap.appendChild(edge);
+  }
+
+  if (snap.entry !== null) {
+    const entry = document.createElement("div");
+    entry.className = "dijkstra-entry";
+    entry.dataset.stale = String(snap.entry.stale);
+    entry.dataset.vertex = String(snap.entry.vertex);
+    entry.textContent = snap.entry.stale
+      ? `Устаревшая запись кучи: (${snap.entry.distance}, ${snap.entry.vertex}) — пропущена`
+      : `Запись кучи: (${snap.entry.distance}, ${snap.entry.vertex})`;
+    wrap.appendChild(entry);
+  }
+
+  wrap.appendChild(dijkstraCanvas(snap));
+
+  const processed = document.createElement("div");
+  processed.className = "dijkstra-processed";
+  processed.textContent =
+    snap.processed.length > 0
+      ? `Порядок обработки: ${snap.processed.join(" → ")}`
+      : "Порядок обработки: пока пуст";
+  wrap.appendChild(processed);
+
+  const distances = document.createElement("div");
+  distances.className = "dijkstra-distances";
+  const distLabel = document.createElement("div");
+  distLabel.className = "graph-representation-label";
+  distLabel.textContent = "Расстояния и предки:";
+  distances.appendChild(distLabel);
+  snap.dist.forEach((d, v) => {
+    const item = document.createElement("span");
+    item.className = "dijkstra-dist-item";
+    item.dataset.vertex = String(v);
+    item.dataset.dist = String(d);
+    item.dataset.prev = String(snap.prev[v]);
+    item.textContent = `${v}: ${d} (предок ${snap.prev[v]})`;
+    distances.appendChild(item);
+  });
+  wrap.appendChild(distances);
+
+  const heap = document.createElement("div");
+  heap.className = "dijkstra-heap";
+  const heapLabel = document.createElement("div");
+  heapLabel.className = "graph-representation-label";
+  heapLabel.textContent = "Очередь приоритетов (distance, vertex):";
+  heap.appendChild(heapLabel);
+  if (snap.heap.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "dijkstra-heap-empty";
+    empty.textContent = "Куча пуста";
+    heap.appendChild(empty);
+  } else {
+    const items = document.createElement("div");
+    items.className = "dijkstra-heap-items";
+    snap.heap.forEach((item) => {
+      const cell = document.createElement("span");
+      cell.className = "cell dijkstra-heap-item";
+      cell.dataset.distance = String(item.distance);
+      cell.dataset.vertex = String(item.vertex);
+      cell.textContent = `(${item.distance}, ${item.vertex})`;
+      items.appendChild(cell);
+    });
+    heap.appendChild(items);
+  }
+  wrap.appendChild(heap);
+
+  containerEl.replaceChildren(wrap);
+}
+
+/** Масштаб ячейки вершины Дейкстры: активная 1.1 старше обработанной 1.05. */
+function dijkstraNodeScale(snap: DijkstraSnapshot, id: number): number {
+  if (snap.active === id) return GRAPH_NODE_ACTIVE_SCALE;
+  if (snap.processed.includes(id)) return GRAPH_NODE_VISITED_SCALE;
+  return 1;
+}
+
+/** Холст Дейкстры: SVG-рёбра с весами и вершины с расстояниями. */
+function dijkstraCanvas(snap: DijkstraSnapshot): HTMLElement {
+  const canvas = document.createElement("div");
+  canvas.className = "graph-canvas dijkstra-canvas";
+
+  const byId = new Map(snap.vertices.map((v) => [v.id, v]));
+  const svg = document.createElementNS(GRAPH_SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 100 100");
+  svg.setAttribute("class", "graph-edges");
+  if (snap.directed) {
+    const defs = document.createElementNS(GRAPH_SVG_NS, "defs");
+    const marker = document.createElementNS(GRAPH_SVG_NS, "marker");
+    marker.setAttribute("id", "dijkstra-arrow");
+    marker.setAttribute("viewBox", "0 0 10 10");
+    marker.setAttribute("refX", "10");
+    marker.setAttribute("refY", "5");
+    marker.setAttribute("markerUnits", "userSpaceOnUse");
+    marker.setAttribute("markerWidth", "4");
+    marker.setAttribute("markerHeight", "4");
+    marker.setAttribute("orient", "auto-start-reverse");
+    const path = document.createElementNS(GRAPH_SVG_NS, "path");
+    path.setAttribute("d", "M 0 0 L 10 5 L 0 10 z");
+    marker.appendChild(path);
+    defs.appendChild(marker);
+    svg.appendChild(defs);
+  }
+
+  for (const e of snap.edges) {
+    const from = byId.get(e.from) as DijkstraSnapshot["vertices"][number];
+    const to = byId.get(e.to) as DijkstraSnapshot["vertices"][number];
+    let shape: SVGElement;
+    if (e.from === e.to) {
+      shape = document.createElementNS(GRAPH_SVG_NS, "path");
+      shape.setAttribute("d", graphSelfLoopPath(from));
+    } else {
+      const line = document.createElementNS(GRAPH_SVG_NS, "line");
+      const [x1, y1] = graphPt(from);
+      const [tx, ty] = graphPt(to);
+      let x2 = tx;
+      let y2 = ty;
+      if (snap.directed) {
+        // Остриё marker-end стоит в конце линии: без обрезки у границы
+        // ячейки цели стрелка прячется под непрозрачной вершиной.
+        const dx = tx - x1;
+        const dy = ty - y1;
+        const len = Math.hypot(dx, dy);
+        if (len > 0) {
+          const ux = dx / len;
+          const uy = dy / len;
+          const half = GRAPH_NODE_HALF_SIDE * dijkstraNodeScale(snap, e.to);
+          const trim = Math.min(half / Math.max(Math.abs(ux), Math.abs(uy)), len / 2);
+          x2 = tx - ux * trim;
+          y2 = ty - uy * trim;
+        }
+      }
+      line.setAttribute("x1", String(x1));
+      line.setAttribute("y1", String(y1));
+      line.setAttribute("x2", String(x2));
+      line.setAttribute("y2", String(y2));
+      shape = line;
+    }
+    shape.setAttribute("class", "graph-edge dijkstra-edge");
+    shape.setAttribute("vector-effect", "non-scaling-stroke");
+    shape.dataset.edge = `${e.from}-${e.to}`;
+    shape.dataset.weight = String(e.weight);
+    if (
+      snap.edgeCheck !== null &&
+      ((snap.edgeCheck.from === e.from && snap.edgeCheck.to === e.to) ||
+        (!snap.directed && snap.edgeCheck.from === e.to && snap.edgeCheck.to === e.from))
+    ) {
+      shape.classList.add("active");
+      shape.dataset.state = snap.edgeCheck.relaxed ? "relaxed" : "unchanged";
+    }
+    if (snap.directed) {
+      shape.setAttribute("marker-end", "url(#dijkstra-arrow)");
+    }
+    svg.appendChild(shape);
+
+    const [mx, my] = dijkstraWeightLabelPoint(from, to);
+    const label = document.createElementNS(GRAPH_SVG_NS, "text");
+    label.setAttribute("class", "dijkstra-weight");
+    label.setAttribute("x", String(mx));
+    label.setAttribute("y", String(my));
+    label.setAttribute("text-anchor", "middle");
+    label.textContent = String(e.weight);
+    label.dataset.edge = `${e.from}-${e.to}`;
+    svg.appendChild(label);
+  }
+  canvas.appendChild(svg);
+
+  const onPath = new Set(snap.path);
+  const processedSet = new Set(snap.processed);
+  for (const v of snap.vertices) {
+    const cell = document.createElement("div");
+    cell.className = "cell graph-node dijkstra-node";
+    cell.dataset.id = String(v.id);
+    cell.dataset.dist = String(snap.dist[v.id]);
+    cell.dataset.prev = String(snap.prev[v.id]);
+    cell.textContent = String(v.id);
+    const [left, top] = graphPt(v);
+    cell.style.left = `${left}%`;
+    cell.style.top = `${top}%`;
+    cell.style.transform = `translate(-50%, -50%) scale(${dijkstraNodeScale(snap, v.id)})`;
+    if (snap.active === v.id) cell.classList.add("active");
+    if (processedSet.has(v.id)) cell.classList.add("visited");
+    if (onPath.has(v.id)) cell.classList.add("on-path");
+    canvas.appendChild(cell);
+  }
+  return canvas;
+}
+
+/** Точка подписи веса: середина ребра, чуть смещённая от линии. */
+function dijkstraWeightLabelPoint(
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+): [number, number] {
+  const [x1, y1] = graphPt(from);
+  const [x2, y2] = graphPt(to);
+  if (from.x === to.x && from.y === to.y) {
+    // Петля: подпись снаружи вершины в направлении от центра раскладки.
+    return [x1 + from.x * 18, y1 + from.y * 18];
+  }
+  return [(x1 + x2) / 2, (y1 + y2) / 2 - 1.5];
+}
+
+
 export function renderFrame(
   frame: Frame,
   explanationEl: HTMLElement,
@@ -2076,6 +2580,12 @@ export function renderFrame(
     const snap = asHeapSnapshot(frame.data);
     explanationEl.textContent = frame.explanation;
     renderHeap(snap, arrayEl);
+    return true;
+  }
+  if (frame.kind === KIND_DIJKSTRA) {
+    const snap = asDijkstraSnapshot(frame.data);
+    explanationEl.textContent = frame.explanation;
+    renderDijkstra(snap, arrayEl);
     return true;
   }
   if (frame.kind === KIND_STRUCTURE) {

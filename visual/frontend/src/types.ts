@@ -10,6 +10,7 @@ export const KIND_TREE = "tree" as const;
 export const KIND_TRIE = "trie" as const;
 export const KIND_GRAPH = "graph" as const;
 export const KIND_HEAP = "heap" as const;
+export const KIND_DIJKSTRA = "dijkstra" as const;
 export type ArrayKind = typeof KIND_ARRAY;
 export type StructureKind = typeof KIND_STRUCTURE;
 export type HashTableKind = typeof KIND_HASH_TABLE;
@@ -18,6 +19,7 @@ export type TreeKind = typeof KIND_TREE;
 export type TrieKind = typeof KIND_TRIE;
 export type GraphKind = typeof KIND_GRAPH;
 export type HeapKind = typeof KIND_HEAP;
+export type DijkstraKind = typeof KIND_DIJKSTRA;
 export type Kind =
   | ArrayKind
   | StructureKind
@@ -27,6 +29,7 @@ export type Kind =
   | TrieKind
   | GraphKind
   | HeapKind
+  | DijkstraKind
   | (string & { readonly __brand?: unique symbol });
 
 /** Снимок массива — `Data` кадра для бинарного поиска. */
@@ -533,6 +536,79 @@ export interface HeapSnapshot {
   operation: string;
 }
 
+/** Одна вершина взвешенного графа: идентификатор и позиция на единичной окружности. */
+export interface DijkstraVertexData {
+  id: number;
+  x: number;
+  y: number;
+}
+
+/** Одно взвешенное ребро снимка в направлении ввода. */
+export interface DijkstraEdgeData {
+  from: number;
+  to: number;
+  weight: number;
+}
+
+/** Запись взвешенного списка смежности: сосед и вес ребра. */
+export interface DijkstraAdjEntry {
+  vertex: number;
+  weight: number;
+}
+
+/** Запись очереди приоритетов: расстояние и вершина. */
+export interface DijkstraHeapEntry {
+  distance: number;
+  vertex: number;
+}
+
+/** Запись кучи шага: актуальная или устаревшая (stale). */
+export interface DijkstraEntryData extends DijkstraHeapEntry {
+  stale: boolean;
+}
+
+/** Проверяемое ребро шага и исход релаксации. */
+export interface DijkstraEdgeCheck {
+  from: number;
+  to: number;
+  weight: number;
+  candidate: number;
+  relaxed: boolean;
+}
+
+/**
+ * Снимок Дейкстры — `Data` кадра kind="dijkstra" (зеркало
+ * render.DijkstraSnapshot). Самодостаточен (ADR-0002): взвешенная топология,
+ * список смежности и состояние шага копируются в каждый кадр.
+ */
+export interface DijkstraSnapshot {
+  directed: boolean;
+  start: number;
+  /** Цель; -1 — не задана. */
+  target: number;
+  vertices: DijkstraVertexData[];
+  edges: DijkstraEdgeData[];
+  adjacencyList: DijkstraAdjEntry[][];
+  /** Расстояния (-1 — не достигнута). */
+  dist: number[];
+  /** Предки (-1 — нет). */
+  prev: number[];
+  /** Порядок обработки вершин. */
+  processed: number[];
+  /** Активная вершина; -1 — нет. */
+  active: number;
+  /** Активное ребро/релаксация; null — шаг без ребра. */
+  edgeCheck: DijkstraEdgeCheck | null;
+  /** Запись кучи шага; null — шаг без записи. */
+  entry: DijkstraEntryData | null;
+  /** Очередь приоритетов как массив пар (distance, vertex). */
+  heap: DijkstraHeapEntry[];
+  /** Путь до цели; пусто — пути нет/цели нет. */
+  path: number[];
+  operation: string;
+  result: string;
+}
+
 /** Кадр визуализации. Самодостаточен (ADR-0002). */
 export interface Frame {
   /** Порядковый номер шага, начиная с 1. */
@@ -550,5 +626,6 @@ export interface Frame {
     | TrieSnapshot
     | GraphSnapshot
     | HeapSnapshot
+    | DijkstraSnapshot
     | { readonly [key: string]: unknown };
 }
