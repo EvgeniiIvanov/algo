@@ -41,6 +41,8 @@
 | Рекурсивный DFS: порядок посещения, события, достижимость | [Рекурсивный DFS на графе](graph-dfs.md) | `algorithms/graphs/` |
 | BFS: порядок обхода, расстояния, кратчайший путь по предкам | [BFS на графе](graph-bfs.md) | `algorithms/graphs/` |
 | Обнаружение циклов: directed white/gray/black, undirected visited+parent | [Циклы на графе](graph-cycles.md) | `algorithms/graphs/` |
+| Взвешенный граф: directed/undirected, веса `int64`, петли и дубликаты | [Взвешенный граф](weighted-graph.md) | `algorithms/graphs/` |
+| Дейкстра: min-куча, релаксация, устаревшие записи и путь | [Алгоритм Дейкстры](dijkstra.md) | `algorithms/graphs/` |
 
 Соглашения в документации: индексы — с нуля; записи «O(…)» — о количестве
 элементов n; текст и схемы соответствуют текущему коду и сверяются на ревью.

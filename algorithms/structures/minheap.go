@@ -40,6 +40,16 @@ func (h *MinHeap) Push(item Item) {
 	h.push(item, nil)
 }
 
+// Items возвращает копию внутреннего массива кучи в порядке кучи (не в
+// отсортированном порядке). Копия нужна для снимков состояния, например
+// очереди приоритетов в событиях Дейкстры; изменение результата не меняет
+// кучу.
+func (h *MinHeap) Items() []Item {
+	items := make([]Item, len(h.data))
+	copy(items, h.data)
+	return items
+}
+
 func (h *MinHeap) Peek() (Item, error) {
 	if len(h.data) == 0 {
 		return Item{}, ErrEmptyHeap

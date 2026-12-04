@@ -13,4 +13,8 @@ var (
 	ErrInvalidAdjacencyMatrix = errors.New("adjacency matrix must be square")
 	// ErrDuplicateEdge — ребро уже существует (с учётом режима графа).
 	ErrDuplicateEdge = errors.New("duplicate edge")
+	// ErrNegativeWeight — Дейкстра получила граф с отрицательным весом.
+	ErrNegativeWeight = errors.New("dijkstra: negative edge weight")
+	// ErrDistanceOverflow — сложение расстояния и веса переполняет int64.
+	ErrDistanceOverflow = errors.New("dijkstra: distance overflow int64")
 )
