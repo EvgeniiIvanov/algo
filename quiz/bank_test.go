@@ -2156,6 +2156,103 @@ func TestEmbeddedBankBlock3HeapModule(t *testing.T) {
 	}
 }
 
+// Тест модуля dijkstra Блока 3 (тикет 54): набор идёт сразу после heap,
+// содержит 5–8 вопросов и покрывает темы спеки — отличие от BFS,
+// релаксацию, min-кучу, повторные вставки и устаревшие записи, равный
+// кандидат без смены предка, отрицательные и нулевые веса, недостижимость
+// и восстановление пути, сложность выбранного варианта. Маркеры уникальны
+// в текстах вопросов модуля.
+func TestEmbeddedBankBlock3DijkstraModule(t *testing.T) {
+	block3 := embeddedBlock(t, "block-3")
+	assertModulesInOrder(t, block3.Modules, "graph-basics", "heap", "dijkstra")
+	heapIdx := moduleIndexByID(block3.Modules, "heap")
+	dijkstraIdx := moduleIndexByID(block3.Modules, "dijkstra")
+	if dijkstraIdx != heapIdx+1 {
+		t.Errorf("модуль dijkstra (индекс %d) должен идти сразу после heap (индекс %d)", dijkstraIdx, heapIdx)
+	}
+
+	module := embeddedModule(t, "block-3", "dijkstra")
+	if n := len(module.Questions); n < minQuestionsPerModule || n > maxQuestionsPerModule {
+		t.Fatalf("модуль dijkstra содержит %d вопросов, ожидали %d–%d", n, minQuestionsPerModule, maxQuestionsPerModule)
+	}
+
+	topics := []struct {
+		name            string
+		marker          string
+		wantCorrect     string
+		wantExplanation string
+	}{
+		{"отличие от BFS", "отличается от BFS", "сумму весов", "очередь с приоритетом"},
+		{"релаксация", "релаксаци", "строго меньше", "строгом улучшении"},
+		{"min-куча", "min-куча", "(distance, vertex)", "лексикографическим порядком"},
+		{"повторные вставки и устаревшие записи", "устаревш", "приоритет не равен", "соседи"},
+		{"равный кандидат", "Кандидат", "предок остаются прежними", "сохраняется предок"},
+		{"отрицательные и нулевые веса", "Какие веса", "ErrNegativeWeight", "WeightedGraph"},
+		{"недостижимость и путь", "восстанавливается путь", "пути нет", "не останавливает обход"},
+		{"сложность", "сложност", "O((V + E) log(E + 1))", "O(V + E)"},
+	}
+	for _, topic := range topics {
+		q := questionByMarker(t, "dijkstra", module.Questions, topic.marker)
+		if got := q.Options[q.Correct]; !strings.Contains(got, topic.wantCorrect) {
+			t.Errorf("%s: правильный ответ %q не содержит %q", topic.name, got, topic.wantCorrect)
+		}
+		if !strings.Contains(q.Explanation, topic.wantExplanation) {
+			t.Errorf("%s: пояснение %q не содержит %q", topic.name, q.Explanation, topic.wantExplanation)
+		}
+	}
+
+	// Критические семантики проверяются отдельно, а не только таблицей
+	// маркеров: запуск отклоняет отрицательный вес во всём графе,
+	// включая недостижимую компоненту, но разрешает нулевой; цель не
+	// завершает обход досрочно, а для недостижимой цели путь не найден
+	// и это не ошибка; равный кандидат не меняет предка.
+	negative := questionByMarker(t, "dijkstra", module.Questions, "Какие веса")
+	negativeCorrect := negative.Options[negative.Correct]
+	if !strings.Contains(negativeCorrect, "недостижимой компоненте") {
+		t.Errorf("ответ про веса должен отклонять отрицательное ребро и в недостижимой компоненте: %q", negativeCorrect)
+	}
+	if !strings.Contains(negativeCorrect, "нулевой вес допустим") {
+		t.Errorf("ответ про веса должен разрешать нулевой вес: %q", negativeCorrect)
+	}
+
+	unreachable := questionByMarker(t, "dijkstra", module.Questions, "восстанавливается путь")
+	unreachableCorrect := unreachable.Options[unreachable.Correct]
+	if !strings.Contains(unreachableCorrect, "dist = -1") || !strings.Contains(unreachableCorrect, "пути нет") {
+		t.Errorf("ответ про недостижимость должен сохранять dist = -1 и давать «пути нет» без ошибки: %q", unreachableCorrect)
+	}
+	if !strings.Contains(unreachable.Explanation, "не останавливает обход") {
+		t.Errorf("пояснение должно оговаривать, что target не завершает обход досрочно: %q", unreachable.Explanation)
+	}
+
+	equal := questionByMarker(t, "dijkstra", module.Questions, "Кандидат")
+	if got := equal.Options[equal.Correct]; !strings.Contains(got, "только при строгом улучшении") {
+		t.Errorf("ответ про равный кандидат должен сохранять предка при отсутствии строгого улучшения: %q", got)
+	}
+
+	complexity := questionByMarker(t, "dijkstra", module.Questions, "сложност")
+	complexityCorrect := complexity.Options[complexity.Correct]
+	if !strings.Contains(complexityCorrect, "O((V + E) log(E + 1))") ||
+		!strings.Contains(complexityCorrect, "O(V + E)") {
+		t.Errorf("ответ про сложность должен называть O((V + E) log(E + 1)) и память O(V + E): %q", complexityCorrect)
+	}
+
+	// Правильные ответы не должны стоять на одной и той же позиции:
+	// иначе вариант угадывается по шаблону, не читая вопрос. Точное
+	// распределение и порядок позиций не фиксируем — достаточно, чтобы
+	// набор использовал больше одной позиции.
+	allSame := true
+	for _, q := range module.Questions[1:] {
+		if q.Correct != module.Questions[0].Correct {
+			allSame = false
+			break
+		}
+	}
+	if allSame {
+		t.Errorf("во всех вопросах dijkstra правильный ответ на позиции %d; распределите ответы по разным позициям",
+			module.Questions[0].Correct)
+	}
+}
+
 // Регрессия тикета 39 (ревью): семантически нагруженные формулировки
 // вопросов модуля b-trees. Связь «k ключей — k + 1 потомок» обязана
 // оговаривать внутренний узел (у листа потомков нет), а вопрос о
