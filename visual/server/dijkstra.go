@@ -10,7 +10,6 @@ package server
 
 import (
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -51,11 +50,18 @@ func handleDijkstra(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Кадры собираем до начала SSE: ошибка рендерера обязана стать обычным
+	// 400-ответом, а не молча оборвать уже начатый поток. Поток ограничен
+	// 3A+4 кадрами, поэтому предвычисление дёшево.
+	frames, err := render.DijkstraFrames(in.vertices, in.edges, in.directed, in.start, in.target)
+	if err != nil {
+		writeError(w, fmt.Errorf("рендерер Дейкстры отклонил вход: %w", err))
+		return
+	}
+
 	runStreaming(w, r, func(emit func(frame.Frame)) {
-		// Вход валидирован до Run: ошибка рендерера здесь — защитный
-		// инвариантный fallback, известными входами недостижима.
-		if err := render.DijkstraRun(in.vertices, in.edges, in.directed, in.start, in.target, emit); err != nil {
-			log.Printf("вход прошёл валидацию, но рендерер его отклонил: %v", err)
+		for _, f := range frames {
+			emit(f)
 		}
 	})
 }

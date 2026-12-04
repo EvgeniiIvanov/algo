@@ -445,6 +445,25 @@ func TestRunDijkstraNoTarget(t *testing.T) {
 	}
 }
 
+// TestRunDijkstraStartEqualsTarget — старт, равный цели, даёт путь из одной
+// вершины стоимостью 0, а не «пути нет»; обход по-прежнему покрывает всю
+// достижимую компоненту.
+func TestRunDijkstraStartEqualsTarget(t *testing.T) {
+	frames := doRunDijkstraSSE(t, dijkstraParams(map[string]string{"target": "0"}))
+	assertDijkstraFrames(t, frames, 4)
+	last := frames[len(frames)-1]
+	lastData := dijkstraData(t, last)
+	if got := dijkstraInts(t, last, lastData["path"], "path"); !equalInts(got, []int{0}) {
+		t.Fatalf("path = %v, ожидается [0]", got)
+	}
+	if got := dijkstraInts(t, last, lastData["processed"], "processed"); !equalInts(got, []int{0, 2, 1, 3}) {
+		t.Fatalf("processed = %v, ожидается [0 2 1 3]", got)
+	}
+	if result, _ := lastData["result"].(string); !strings.Contains(result, "кратчайший путь до 0: 0") || !strings.Contains(result, "стоимость 0") {
+		t.Fatalf("result = %q, ожидается путь из одной вершины стоимостью 0", result)
+	}
+}
+
 // TestRunDijkstraUnreachableTarget — недостижимая цель: «пути нет», а не
 // ошибка; обработана вся достижимая компонента.
 func TestRunDijkstraUnreachableTarget(t *testing.T) {
@@ -525,6 +544,44 @@ func TestRunDijkstraFrameCountBound(t *testing.T) {
 	}
 	if a != 100 {
 		t.Fatalf("A = %d, ожидается 100 (directed)", a)
+	}
+	if bound := 3*a + 4; len(frames) > bound {
+		t.Fatalf("кадров %d выше верхней границы потока %d", len(frames), bound)
+	}
+}
+
+// TestRunDijkstraFrameCountBoundUndirected — та же верхняя граница 3A+4 на
+// undirected-графе: 100 рёбер без петель дают A = 200 (по записи на каждое
+// направление), граница — 604 кадра. A считается по списку смежности
+// первого кадра, а не по числу введённых рёбер.
+func TestRunDijkstraFrameCountBoundUndirected(t *testing.T) {
+	var b strings.Builder
+	count := 0
+	for u := 0; u < 20 && count < 100; u++ {
+		for v := u + 1; v < 20 && count < 100; v++ {
+			if count > 0 {
+				b.WriteByte('\n')
+			}
+			fmt.Fprintf(&b, "%d %d %d", u, v, (u+v)%17)
+			count++
+		}
+	}
+	frames := doRunDijkstraSSE(t, dijkstraParams(map[string]string{
+		"vertices": "20",
+		"edges":    b.String(),
+		"directed": "false",
+		"start":    "0",
+		"target":   "",
+	}))
+	assertDijkstraFrames(t, frames, 20)
+
+	adj := dijkstraData(t, frames[0])["adjacencyList"].([]any)
+	a := 0
+	for _, row := range adj {
+		a += len(row.([]any))
+	}
+	if a != 200 {
+		t.Fatalf("A = %d, ожидается 200 (undirected)", a)
 	}
 	if bound := 3*a + 4; len(frames) > bound {
 		t.Fatalf("кадров %d выше верхней границы потока %d", len(frames), bound)

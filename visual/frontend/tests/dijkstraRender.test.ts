@@ -324,6 +324,28 @@ describe("renderFrame: путь и итог", () => {
     );
   });
 
+  it("старт равен цели: путь из одной вершины и подсветка on-path", () => {
+    const { containerEl } = renderToDOM(
+      dijkstraFrame(
+        baseSnapshot({
+          target: 0,
+          dist: [0, 2, 1, 4],
+          prev: [-1, 2, 0, 1],
+          processed: [0, 2, 1, 3],
+          path: [0],
+          operation: "итог",
+          result: "кратчайший путь до 0: 0 (стоимость 0)",
+        }),
+      ),
+    );
+    expect(containerEl.querySelector(".dijkstra-path")?.textContent).toBe("Кратчайший путь: 0");
+    expect(vertexCell(containerEl, 0)?.classList.contains("on-path")).toBe(true);
+    expect(containerEl.querySelectorAll(".dijkstra-node.on-path")).toHaveLength(1);
+    expect(containerEl.querySelector(".dijkstra-result")?.textContent).toBe(
+      "Результат: кратчайший путь до 0: 0 (стоимость 0)",
+    );
+  });
+
   it("недостижимая цель: итог «пути нет» без строки пути", () => {
     const { containerEl } = renderToDOM(
       dijkstraFrame(
