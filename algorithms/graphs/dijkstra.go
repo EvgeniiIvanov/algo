@@ -140,7 +140,7 @@ func (g *WeightedGraph) Dijkstra(start int, em algorithms.Emitter[DijkstraEvent]
 	processed := make([]bool, n)
 
 	h := structures.NewMinHeap()
-	pushAndEmitDijkstraItem(h, em, structures.Item{Priority: 0, Value: start})
+	pushAndEmitDijkstraItem(em, h, structures.Item{Priority: 0, Value: start})
 
 	for !h.IsEmpty() {
 		item, err := h.Pop()
@@ -186,7 +186,7 @@ func (g *WeightedGraph) Dijkstra(start int, em algorithms.Emitter[DijkstraEvent]
 				Cand: cand, Relaxed: relaxed,
 			})
 			if relaxed {
-				pushAndEmitDijkstraItem(h, em, structures.Item{Priority: cand, Value: v})
+				pushAndEmitDijkstraItem(em, h, structures.Item{Priority: cand, Value: v})
 			}
 		}
 	}
@@ -197,7 +197,7 @@ func (g *WeightedGraph) Dijkstra(start int, em algorithms.Emitter[DijkstraEvent]
 // pushAndEmitDijkstraItem добавляет запись в кучу и, если эмиттер задан,
 // сразу испускает DijkstraPush с точным массивом кучи после вставки. Имя
 // helper'а явно фиксирует обе обязанности: изменение кучи и событие.
-func pushAndEmitDijkstraItem(h *structures.MinHeap, em algorithms.Emitter[DijkstraEvent], item structures.Item) {
+func pushAndEmitDijkstraItem(em algorithms.Emitter[DijkstraEvent], h *structures.MinHeap, item structures.Item) {
 	h.Push(item)
 	if em == nil {
 		return
