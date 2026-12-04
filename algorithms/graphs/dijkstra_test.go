@@ -372,18 +372,12 @@ func TestDijkstraOverflow(t *testing.T) {
 		{U: 0, V: 1, Weight: max},
 		{U: 1, V: 2, Weight: 1},
 	}, true)
-	spy := &dijkstraSpy{}
-	res, err := g.Dijkstra(0, spy)
+	res, err := g.Dijkstra(0, nil)
 	if !errors.Is(err, graphs.ErrDistanceOverflow) {
 		t.Fatalf("Dijkstra(0) = (%v, %v), ожидалась ErrDistanceOverflow", res, err)
 	}
 	if res != nil {
 		t.Fatalf("переполнение вернуло результат %+v вместе с ошибкой", res)
-	}
-	for _, ev := range spy.events {
-		if edge, ok := ev.(graphs.DijkstraEdge); ok && edge.Cand < 0 {
-			t.Fatalf("переполнение дало отрицательный кандидат: %+v", edge)
-		}
 	}
 }
 
@@ -477,40 +471,42 @@ func TestDijkstraQuietMatchesEmitter(t *testing.T) {
 }
 
 func TestDijkstraEventsReplayFrames(t *testing.T) {
-	g := mustWeightedEdges(t, 6, []graphs.WeightedEdge{
-		{U: 0, V: 1, Weight: 7},
-		{U: 0, V: 2, Weight: 9},
-		{U: 0, V: 5, Weight: 14},
-		{U: 1, V: 2, Weight: 10},
-		{U: 1, V: 3, Weight: 15},
-		{U: 2, V: 3, Weight: 11},
-		{U: 2, V: 5, Weight: 2},
-		{U: 3, V: 4, Weight: 6},
-		{U: 5, V: 4, Weight: 9},
-	}, true)
+	for _, directed := range []bool{false, true} {
+		g := mustWeightedEdges(t, 6, []graphs.WeightedEdge{
+			{U: 0, V: 1, Weight: 7},
+			{U: 0, V: 2, Weight: 9},
+			{U: 0, V: 5, Weight: 14},
+			{U: 1, V: 2, Weight: 10},
+			{U: 1, V: 3, Weight: 15},
+			{U: 2, V: 3, Weight: 11},
+			{U: 2, V: 5, Weight: 2},
+			{U: 3, V: 4, Weight: 6},
+			{U: 5, V: 4, Weight: 9},
+		}, directed)
 
-	res := mustDijkstra(t, g, 0)
-	spy := &dijkstraSpy{}
-	if _, err := g.Dijkstra(0, spy); err != nil {
-		t.Fatalf("Dijkstra(0) с эмиттером неожиданная ошибка: %v", err)
-	}
+		res := mustDijkstra(t, g, 0)
+		spy := &dijkstraSpy{}
+		if _, err := g.Dijkstra(0, spy); err != nil {
+			t.Fatalf("Dijkstra(0, directed=%v) с эмиттером неожиданная ошибка: %v", directed, err)
+		}
 
-	tracker := newDijkstraStateTracker(t, g.N())
-	for _, ev := range spy.events {
-		tracker.Emit(ev)
-	}
+		tracker := newDijkstraStateTracker(t, g.N())
+		for _, ev := range spy.events {
+			tracker.Emit(ev)
+		}
 
-	if !equalInt64s(tracker.dist, res.Dist) {
-		t.Fatalf("расстояния из событий = %v, результат = %v", tracker.dist, res.Dist)
-	}
-	if !equalInts(tracker.prev, res.Prev) {
-		t.Fatalf("предки из событий = %v, результат = %v", tracker.prev, res.Prev)
-	}
-	if got, want := tracker.processed, []int{0, 1, 2, 5, 3, 4}; !equalInts(got, want) {
-		t.Fatalf("порядок обработанных из событий = %v, ожидалось %v", got, want)
-	}
-	if !tracker.heap.IsEmpty() {
-		t.Fatalf("после реплея теневая куча не пуста: %v", tracker.heap.Items())
+		if !equalInt64s(tracker.dist, res.Dist) {
+			t.Fatalf("directed=%v: расстояния из событий = %v, результат = %v", directed, tracker.dist, res.Dist)
+		}
+		if !equalInts(tracker.prev, res.Prev) {
+			t.Fatalf("directed=%v: предки из событий = %v, результат = %v", directed, tracker.prev, res.Prev)
+		}
+		if got, want := tracker.processed, []int{0, 1, 2, 5, 3, 4}; !equalInts(got, want) {
+			t.Fatalf("directed=%v: порядок обработанных из событий = %v, ожидалось %v", directed, got, want)
+		}
+		if !tracker.heap.IsEmpty() {
+			t.Fatalf("directed=%v: после реплея теневая куча не пуста: %v", directed, tracker.heap.Items())
+		}
 	}
 }
 

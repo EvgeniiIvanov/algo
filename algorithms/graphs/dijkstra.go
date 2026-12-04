@@ -140,8 +140,7 @@ func (g *WeightedGraph) Dijkstra(start int, em algorithms.Emitter[DijkstraEvent]
 	processed := make([]bool, n)
 
 	h := structures.NewMinHeap()
-	h.Push(structures.Item{Priority: 0, Value: start})
-	emitDijkstraPush(em, h, structures.Item{Priority: 0, Value: start})
+	pushAndEmitDijkstraItem(h, em, structures.Item{Priority: 0, Value: start})
 
 	for !h.IsEmpty() {
 		item, err := h.Pop()
@@ -187,8 +186,7 @@ func (g *WeightedGraph) Dijkstra(start int, em algorithms.Emitter[DijkstraEvent]
 				Cand: cand, Relaxed: relaxed,
 			})
 			if relaxed {
-				h.Push(structures.Item{Priority: cand, Value: v})
-				emitDijkstraPush(em, h, structures.Item{Priority: cand, Value: v})
+				pushAndEmitDijkstraItem(h, em, structures.Item{Priority: cand, Value: v})
 			}
 		}
 	}
@@ -196,9 +194,11 @@ func (g *WeightedGraph) Dijkstra(start int, em algorithms.Emitter[DijkstraEvent]
 	return &DijkstraResult{Dist: dist, Prev: prev, source: start}, nil
 }
 
-// emitDijkstraPush испускает DijkstraPush с точным массивом кучи после
-// вставки; nil-эмиттер не создаёт снимок.
-func emitDijkstraPush(em algorithms.Emitter[DijkstraEvent], h *structures.MinHeap, item structures.Item) {
+// pushAndEmitDijkstraItem добавляет запись в кучу и, если эмиттер задан,
+// сразу испускает DijkstraPush с точным массивом кучи после вставки. Имя
+// helper'а явно фиксирует обе обязанности: изменение кучи и событие.
+func pushAndEmitDijkstraItem(h *structures.MinHeap, em algorithms.Emitter[DijkstraEvent], item structures.Item) {
+	h.Push(item)
 	if em == nil {
 		return
 	}
