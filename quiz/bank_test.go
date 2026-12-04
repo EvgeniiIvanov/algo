@@ -2235,6 +2235,22 @@ func TestEmbeddedBankBlock3DijkstraModule(t *testing.T) {
 		!strings.Contains(complexityCorrect, "O(V + E)") {
 		t.Errorf("ответ про сложность должен называть O((V + E) log(E + 1)) и память O(V + E): %q", complexityCorrect)
 	}
+
+	// Правильные ответы не должны стоять на одной и той же позиции:
+	// иначе вариант угадывается по шаблону, не читая вопрос. Точное
+	// распределение и порядок позиций не фиксируем — достаточно, чтобы
+	// набор использовал больше одной позиции.
+	allSame := true
+	for _, q := range module.Questions[1:] {
+		if q.Correct != module.Questions[0].Correct {
+			allSame = false
+			break
+		}
+	}
+	if allSame {
+		t.Errorf("во всех вопросах dijkstra правильный ответ на позиции %d; распределите ответы по разным позициям",
+			module.Questions[0].Correct)
+	}
 }
 
 // Регрессия тикета 39 (ревью): семантически нагруженные формулировки
