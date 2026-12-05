@@ -2253,6 +2253,96 @@ func TestEmbeddedBankBlock3DijkstraModule(t *testing.T) {
 	}
 }
 
+// Тест модуля greedy Блока 3 (тикет 56): набор идёт сразу после dijkstra,
+// содержит ровно 8 вопросов и покрывает темы тикета — локальный выбор и
+// необратимость без автоматической гарантии оптимума, оптимальную
+// подструктуру и свойство жадного выбора, роль контрпримера, правило
+// минимального времени окончания, совместимость полуоткрытых интервалов
+// на конкретном примере, сложность, монетный контрпример и связь
+// Дейкстры с неотрицательными весами. Маркеры уникальны в текстах
+// вопросов модуля.
+func TestEmbeddedBankBlock3GreedyModule(t *testing.T) {
+	block3 := embeddedBlock(t, "block-3")
+	assertModulesInOrder(t, block3.Modules, "graph-basics", "heap", "dijkstra", "greedy")
+	dijkstraIdx := moduleIndexByID(block3.Modules, "dijkstra")
+	greedyIdx := moduleIndexByID(block3.Modules, "greedy")
+	if greedyIdx != dijkstraIdx+1 {
+		t.Errorf("модуль greedy (индекс %d) должен идти сразу после dijkstra (индекс %d)", greedyIdx, dijkstraIdx)
+	}
+
+	module := embeddedModule(t, "block-3", "greedy")
+	if n := len(module.Questions); n != 8 {
+		t.Fatalf("модуль greedy содержит %d вопросов, ожидали ровно 8", n)
+	}
+
+	topics := []struct {
+		name            string
+		marker          string
+		wantCorrect     string
+		wantExplanation string
+	}{
+		{"локальный выбор и необратимость", "необратим", "не гарантирован", "не возвращается"},
+		{"подструктура и жадный выбор", "отличается", "начинается с локально выбранного", "оптимальной подструктуры недостаточно"},
+		{"роль контрпримера", "роль", "опровергает универсальную гарантию", "exchange argument"},
+		{"правило минимального времени окончания", "максимальное число", "по неубыванию времени окончания", "минимальность времени окончания"},
+		{"совместимость и пример", "совместимы", "[2,3), [3,5), [5,7)", "next.start >= current.end"},
+		{"сложность", "сложность", "O(n log n)", "O(n)"},
+		{"монетный контрпример", "монетами", "4 + 1 + 1", "3 + 3"},
+		{"Дейкстра и неотрицательные веса", "Дейкстре", "неотрицательных весах", "отрицательн"},
+	}
+	for _, topic := range topics {
+		q := questionByMarker(t, "greedy", module.Questions, topic.marker)
+		if got := q.Options[q.Correct]; !strings.Contains(got, topic.wantCorrect) {
+			t.Errorf("%s: правильный ответ %q не содержит %q", topic.name, got, topic.wantCorrect)
+		}
+		if !strings.Contains(q.Explanation, topic.wantExplanation) {
+			t.Errorf("%s: пояснение %q не содержит %q", topic.name, q.Explanation, topic.wantExplanation)
+		}
+	}
+
+	// Ключевые смыслы проверяются отдельно, а не только таблицей маркеров:
+	// локальный выбор не гарантирует оптимум сам по себе; правило выбора
+	// интервалов опирается на минимальное время окончания и допускает
+	// общий конец; монетный контрпример противопоставляет 4 + 1 + 1 и
+	// 3 + 3; условие применимости Дейкстры — неотрицательные веса.
+	local := questionByMarker(t, "greedy", module.Questions, "необратим")
+	localCorrect := local.Options[local.Correct]
+	if !strings.Contains(localCorrect, "без возврата") || !strings.Contains(localCorrect, "не гарантирован") {
+		t.Errorf("ответ про локальный выбор должен подчёркивать необратимость и отсутствие автоматической гарантии оптимума: %q", localCorrect)
+	}
+
+	intervals := questionByMarker(t, "greedy", module.Questions, "максимальное число")
+	intervalsCorrect := intervals.Options[intervals.Correct]
+	if !strings.Contains(intervalsCorrect, "следующий совместимый") {
+		t.Errorf("ответ про интервалы должен описывать выбор каждого следующего совместимого интервала: %q", intervalsCorrect)
+	}
+
+	coins := questionByMarker(t, "greedy", module.Questions, "монетами")
+	coinsCorrect := coins.Options[coins.Correct]
+	if !strings.Contains(coinsCorrect, "три монеты") || !strings.Contains(coinsCorrect, "две") {
+		t.Errorf("ответ про монеты должен противопоставлять три монеты жадного размена двум оптимальным: %q", coinsCorrect)
+	}
+
+	dijkstra := questionByMarker(t, "greedy", module.Questions, "Дейкстре")
+	if !strings.Contains(dijkstra.Explanation, "dijkstra.md") {
+		t.Errorf("пояснение про Дейкстру должно ссылаться на dijkstra.md: %q", dijkstra.Explanation)
+	}
+
+	// Правильные ответы не должны стоять на одной и той же позиции:
+	// иначе вариант угадывается по шаблону, не читая вопрос.
+	allSame := true
+	for _, q := range module.Questions[1:] {
+		if q.Correct != module.Questions[0].Correct {
+			allSame = false
+			break
+		}
+	}
+	if allSame {
+		t.Errorf("во всех вопросах greedy правильный ответ на позиции %d; распределите ответы по разным позициям",
+			module.Questions[0].Correct)
+	}
+}
+
 // Регрессия тикета 39 (ревью): семантически нагруженные формулировки
 // вопросов модуля b-trees. Связь «k ключей — k + 1 потомок» обязана
 // оговаривать внутренний узел (у листа потомков нет), а вопрос о
