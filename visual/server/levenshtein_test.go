@@ -598,9 +598,10 @@ func TestRunLevenshteinOneEmptyString(t *testing.T) {
 }
 
 // TestRunLevenshteinNULRuneExplanation — NUL (U+0000) — допустимый Unicode
-// scalar, но невидим в тексте. В пояснении backtracking-шага он не должен
-// молча исчезать: rune печатается как U+0000 (NUL) для match/replace/
-// delete/insert, а сырой NUL в пояснение не попадает.
+// scalar, но невидим в тексте. И в backtracking-, и в итоговом кадре он не
+// должен молча исчезать: для match/replace/delete/insert rune печатается
+// как U+0000 (NUL), а сырой NUL в пояснение не попадает. Снимок при этом
+// сохраняет сырые rune.
 func TestRunLevenshteinNULRuneExplanation(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -620,12 +621,8 @@ func TestRunLevenshteinNULRuneExplanation(t *testing.T) {
 			}))
 			assertLevenshteinFrames(t, frames, len([]rune(tt.source)), len([]rune(tt.target)))
 
-			backtrack := 0
-			for _, f := range frames {
-				if levenshteinData(t, f)["phase"] != render.LevenshteinPhaseBacktrack {
-					continue
-				}
-				backtrack++
+			assertVisibleNUL := func(f frame.Frame) {
+				t.Helper()
 				if strings.ContainsRune(f.Explanation, 0) {
 					t.Fatalf("кадр шага %d: в пояснении сырой NUL: %q", f.Step, f.Explanation)
 				}
@@ -633,8 +630,24 @@ func TestRunLevenshteinNULRuneExplanation(t *testing.T) {
 					t.Fatalf("кадр шага %d: NUL пропал из пояснения: %q", f.Step, f.Explanation)
 				}
 			}
+
+			backtrack := 0
+			results := 0
+			for _, f := range frames {
+				switch levenshteinData(t, f)["phase"] {
+				case render.LevenshteinPhaseBacktrack:
+					backtrack++
+					assertVisibleNUL(f)
+				case render.LevenshteinPhaseResult:
+					results++
+					assertVisibleNUL(f)
+				}
+			}
 			if backtrack == 0 {
 				t.Fatalf("нет backtrack-кадров")
+			}
+			if results != 1 {
+				t.Fatalf("итоговых кадров = %d, ожидается 1", results)
 			}
 		})
 	}

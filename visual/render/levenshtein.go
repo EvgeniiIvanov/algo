@@ -15,6 +15,7 @@ package render
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/EvgeniiIvanov/algo/algorithms/dp"
 	"github.com/EvgeniiIvanov/algo/visual/frame"
@@ -388,16 +389,28 @@ func levenshteinScriptString(steps []LevenshteinScriptStep) string {
 	return strings.Join(parts, ", ")
 }
 
-// levenshteinScriptOperands — rune операции script для пояснения.
+// levenshteinScriptOperands — rune операции script для пояснения. Rune
+// хранится в снимке сырой строкой; для текста NUL печатается видимой
+// меткой, остальные rune — как есть.
 func levenshteinScriptOperands(a, b string) string {
 	switch {
 	case a != "" && b != "":
-		return fmt.Sprintf(" %s→%s", a, b)
+		return fmt.Sprintf(" %s→%s", levenshteinScriptRuneLabel(a), levenshteinScriptRuneLabel(b))
 	case a != "":
-		return " " + a
+		return " " + levenshteinScriptRuneLabel(a)
 	case b != "":
-		return " " + b
+		return " " + levenshteinScriptRuneLabel(b)
 	default:
 		return ""
 	}
+}
+
+// levenshteinScriptRuneLabel — подпись одной rune script. Пустая строка —
+// rune операцией не задействована; NUL получает видимое обозначение.
+func levenshteinScriptRuneLabel(s string) string {
+	if s == "" {
+		return ""
+	}
+	r, _ := utf8.DecodeRuneInString(s)
+	return levenshteinRuneLabel(r)
 }
