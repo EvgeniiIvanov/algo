@@ -214,7 +214,7 @@ func (r *levenshteinFrames) backtrack(ev dp.BacktrackEvent) {
 	})
 	r.frame(fmt.Sprintf(
 		"Обратный проход: из D[%d][%d] операция %s%s ведёт в D[%d][%d].",
-		ev.I, ev.J, levenshteinOpLabel(ev.Op), levenshteinStepOperands(ev.A, ev.B),
+		ev.I, ev.J, levenshteinOpLabel(ev.Op), levenshteinStepOperands(ev.Op, ev.A, ev.B),
 		ev.NextI, ev.NextJ,
 	))
 }
@@ -351,18 +351,29 @@ func levenshteinOpLabel(op dp.Op) string {
 }
 
 // levenshteinStepOperands — rune операции для пояснения: « 'a'→'b'»;
-// пусто, если операция не задействует rune.
-func levenshteinStepOperands(a, b rune) string {
-	switch {
-	case a != 0 && b != 0:
-		return fmt.Sprintf(" «%c»→«%c»", a, b)
-	case a != 0:
-		return fmt.Sprintf(" «%c»", a)
-	case b != 0:
-		return fmt.Sprintf(" «%c»", b)
+// пусто, если операция не задействует rune. Наличие rune задаёт операция,
+// а не её значение: NUL — допустимый scalar и печатается как U+0000 (NUL),
+// чтобы не исчезнуть из текста.
+func levenshteinStepOperands(op dp.Op, a, b rune) string {
+	switch op {
+	case dp.Match, dp.Replace:
+		return fmt.Sprintf(" «%s»→«%s»", levenshteinRuneLabel(a), levenshteinRuneLabel(b))
+	case dp.Delete:
+		return fmt.Sprintf(" «%s»", levenshteinRuneLabel(a))
+	case dp.Insert:
+		return fmt.Sprintf(" «%s»", levenshteinRuneLabel(b))
 	default:
 		return ""
 	}
+}
+
+// levenshteinRuneLabel — rune для текста пояснения. NUL невидим в строке,
+// поэтому печатается явным обозначением; остальные rune — как есть.
+func levenshteinRuneLabel(r rune) string {
+	if r == 0 {
+		return "U+0000 (NUL)"
+	}
+	return string(r)
 }
 
 // levenshteinScriptString — edit script в живой форме: «replace a→b, insert c».

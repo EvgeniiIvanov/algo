@@ -597,6 +597,49 @@ func TestRunLevenshteinOneEmptyString(t *testing.T) {
 	}
 }
 
+// TestRunLevenshteinNULRuneExplanation — NUL (U+0000) — допустимый Unicode
+// scalar, но невидим в тексте. В пояснении backtracking-шага он не должен
+// молча исчезать: rune печатается как U+0000 (NUL) для match/replace/
+// delete/insert, а сырой NUL в пояснение не попадает.
+func TestRunLevenshteinNULRuneExplanation(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		target string
+	}{
+		{"replace", "\x00", "a"},
+		{"delete", "\x00", ""},
+		{"insert", "", "\x00"},
+		{"match", "\x00", "\x00"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			frames := doRunLevenshteinSSE(t, levenshteinParams(map[string]string{
+				"source": tt.source,
+				"target": tt.target,
+			}))
+			assertLevenshteinFrames(t, frames, len([]rune(tt.source)), len([]rune(tt.target)))
+
+			backtrack := 0
+			for _, f := range frames {
+				if levenshteinData(t, f)["phase"] != render.LevenshteinPhaseBacktrack {
+					continue
+				}
+				backtrack++
+				if strings.ContainsRune(f.Explanation, 0) {
+					t.Fatalf("кадр шага %d: в пояснении сырой NUL: %q", f.Step, f.Explanation)
+				}
+				if !strings.Contains(f.Explanation, "U+0000 (NUL)") {
+					t.Fatalf("кадр шага %d: NUL пропал из пояснения: %q", f.Step, f.Explanation)
+				}
+			}
+			if backtrack == 0 {
+				t.Fatalf("нет backtrack-кадров")
+			}
+		})
+	}
+}
+
 // TestRunLevenshteinUnicode — сравнение по Unicode rune: supplementary rune
 // занимает одну ячейку, лимит 20 считается по rune, а не по байтам.
 func TestRunLevenshteinUnicode(t *testing.T) {
