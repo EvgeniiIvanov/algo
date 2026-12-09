@@ -42,6 +42,12 @@ const KindHeap = "heap"
 // Отдельный kind: контракт kind="graph" не меняется.
 const KindDijkstra = "dijkstra"
 
+// KindLevenshtein — кадры со снимком расстояния Левенштейна (маршрут
+// /api/run/levenshtein): source/target, DP-таблица, активная ячейка,
+// кандидаты, фаза base/fill/backtrack/result, путь обратного прохода и
+// итоговый edit script. Отдельный kind: остальные контракты не меняются.
+const KindLevenshtein = "levenshtein"
+
 // Frame — самодостаточный снимок визуализации на один шаг (ADR-0002).
 // Клиенту не нужно накапливать состояние: кадр содержит полную картину —
 // снимок структуры, подсветки и пояснение, и отрисовывается как есть.

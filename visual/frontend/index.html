@@ -28,6 +28,7 @@
             <option value="graph">Граф: DFS, BFS и циклы</option>
             <option value="heap">Min-куча: вставки и извлечения</option>
             <option value="dijkstra">Дейкстра: взвешенный кратчайший путь</option>
+            <option value="levenshtein">Левенштейн: таблица ДП и edit script</option>
             <option value="bubble-sort">Сортировка пузырьком</option>
             <option value="selection-sort">Сортировка выбором</option>
             <option value="insertion-sort">Сортировка вставками</option>
@@ -230,6 +231,16 @@ insert кот</textarea>
           <label>
             Целевая вершина (необязательно; пусто — только расстояния)
             <input id="dijkstra-target" type="text" value="3" />
+          </label>
+        </div>
+        <div id="levenshtein-inputs" class="inputs" hidden>
+          <label>
+            Источник (до 20 rune; пусто — пустая строка)
+            <input id="levenshtein-source" type="text" value="kitten" />
+          </label>
+          <label>
+            Цель (до 20 rune; пусто — пустая строка)
+            <input id="levenshtein-target" type="text" value="sitting" />
           </label>
         </div>
         <button id="run" type="button">Запустить</button>
