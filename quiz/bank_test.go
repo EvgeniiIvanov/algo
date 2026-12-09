@@ -2343,6 +2343,132 @@ func TestEmbeddedBankBlock3GreedyModule(t *testing.T) {
 	}
 }
 
+// Тест модуля dp-levenshtein Блока 3 (тикет 59): набор идёт сразу после
+// greedy, содержит ровно 8 вопросов в существующем формате и покрывает
+// темы модуля — оптимальную подструктуру и перекрывающиеся подзадачи,
+// базовые случаи и рекуррентность, memoization против tabulation, чтение
+// ячеек и трёх кандидатов, операции и tie-break, восстановление одного
+// оптимального script, сложность O(mn), rune-семантику и отличие от
+// Дамерау—Левенштейна. Маркеры уникальны в текстах вопросов модуля.
+func TestEmbeddedBankBlock3DpLevenshteinModule(t *testing.T) {
+	block3 := embeddedBlock(t, "block-3")
+	assertModulesInOrder(t, block3.Modules,
+		"graph-basics", "heap", "dijkstra", "greedy", "dp-levenshtein")
+	greedyIdx := moduleIndexByID(block3.Modules, "greedy")
+	dpIdx := moduleIndexByID(block3.Modules, "dp-levenshtein")
+	if dpIdx != greedyIdx+1 {
+		t.Errorf("модуль dp-levenshtein (индекс %d) должен идти сразу после greedy (индекс %d)", dpIdx, greedyIdx)
+	}
+
+	module := embeddedModule(t, "block-3", "dp-levenshtein")
+	if n := len(module.Questions); n != 8 {
+		t.Fatalf("модуль dp-levenshtein содержит %d вопросов, ожидали ровно 8", n)
+	}
+
+	topics := []struct {
+		name            string
+		marker          string
+		wantCorrect     string
+		wantExplanation string
+	}{
+		{"оптимальная подструктура и перекрытие", "оптимальной подструктурой", "оптимальных решений трёх меньших", "Перекрывающиеся подзадачи"},
+		{"базовые случаи и рекуррентность", "рекуррентность", "D[i][0] = i", "cost = 0 при равных"},
+		{"memoization и tabulation", "memoization", "сверху вниз", "tabulation"},
+		{"чтение ячеек и три кандидата", "Какие ячейки читаются", "Верхняя D[i-1][j] + 1", "К моменту вычисления"},
+		{"операции и tie-break", "равных кандидатах", "затем delete, затем insert", "tie-break"},
+		{"восстановление одного script", "оптимальный edit script", "Из D[n][m] идём к D[0][0]", "прямой порядок"},
+		{"сложность", "по времени и памяти", "O(nm) по времени и O(nm) по памяти", "Обратный проход"},
+		{"rune-семантика и Дамерау", "Дамерау", "Unicode rune", "транспозицию"},
+	}
+	for _, topic := range topics {
+		q := questionByMarker(t, "dp-levenshtein", module.Questions, topic.marker)
+		if got := q.Options[q.Correct]; !strings.Contains(got, topic.wantCorrect) {
+			t.Errorf("%s: правильный ответ %q не содержит %q", topic.name, got, topic.wantCorrect)
+		}
+		if !strings.Contains(q.Explanation, topic.wantExplanation) {
+			t.Errorf("%s: пояснение %q не содержит %q", topic.name, q.Explanation, topic.wantExplanation)
+		}
+	}
+
+	// Рекуррентность обязана называть все три кандидата: удаление,
+	// вставку и диагональное совпадение/замену.
+	recurrence := questionByMarker(t, "dp-levenshtein", module.Questions, "рекуррентность")
+	recurrenceCorrect := recurrence.Options[recurrence.Correct]
+	for _, candidate := range []string{"D[i-1][j] + 1", "D[i][j-1] + 1", "D[i-1][j-1] + cost"} {
+		if !strings.Contains(recurrenceCorrect, candidate) {
+			t.Errorf("ответ про рекуррентность не содержит кандидата %q: %q", candidate, recurrenceCorrect)
+		}
+	}
+
+	// Чтение ячеек должно объяснять смысл трёх кандидатов, а не только
+	// перечислять зависимости.
+	cells := questionByMarker(t, "dp-levenshtein", module.Questions, "Какие ячейки читаются")
+	cellsCorrect := cells.Options[cells.Correct]
+	for _, meaning := range []string{"удаление", "вставка", "совпадение или замена"} {
+		if !strings.Contains(cellsCorrect, meaning) {
+			t.Errorf("ответ про три кандидата не содержит смысла %q: %q", meaning, cellsCorrect)
+		}
+	}
+
+	// Tie-break фиксирован: диагональ, delete, insert; пример ab → ba
+	// показывает, что при равенстве не выбираются удаление и вставка.
+	tieBreak := questionByMarker(t, "dp-levenshtein", module.Questions, "равных кандидатах")
+	tieBreakCorrect := tieBreak.Options[tieBreak.Correct]
+	for _, want := range []string{"диагональ", "затем delete", "затем insert"} {
+		if !strings.Contains(tieBreakCorrect, want) {
+			t.Errorf("ответ про tie-break не содержит %q: %q", want, tieBreakCorrect)
+		}
+	}
+	if !strings.Contains(tieBreak.Explanation, "двух замен") {
+		t.Errorf("пояснение про tie-break должно показывать две замены для ab → ba: %q", tieBreak.Explanation)
+	}
+
+	// Обратный проход восстанавливает одно оптимальное решение, а не
+	// перебирает все; шаги разворачиваются в прямой порядок.
+	script := questionByMarker(t, "dp-levenshtein", module.Questions, "оптимальный edit script")
+	if !strings.Contains(script.Explanation, "одно оптимальное") || !strings.Contains(script.Explanation, "не все возможные") {
+		t.Errorf("пояснение про script должно подчёркивать восстановление одного оптимального решения: %q", script.Explanation)
+	}
+
+	// Сложность этого варианта — O(nm) времени и памяти из-за полной
+	// таблицы; одна строка не используется.
+	complexity := questionByMarker(t, "dp-levenshtein", module.Questions, "по времени и памяти")
+	complexityCorrect := complexity.Options[complexity.Correct]
+	if !strings.Contains(complexityCorrect, "полная таблица") || !strings.Contains(complexityCorrect, "O(nm)") {
+		t.Errorf("ответ про сложность должен называть полную таблицу и O(nm): %q", complexityCorrect)
+	}
+	if !strings.Contains(complexity.Explanation, "одной строки") {
+		t.Errorf("пояснение про сложность должно оговаривать отказ от оптимизации до одной строки: %q", complexity.Explanation)
+	}
+
+	// Rune-семантика: без нормализации и смены регистра, невалидный
+	// UTF-8 — ошибка, транспозиция не отдельная операция.
+	unicodeQ := questionByMarker(t, "dp-levenshtein", module.Questions, "Дамерау")
+	unicodeCorrect := unicodeQ.Options[unicodeQ.Correct]
+	if !strings.Contains(unicodeCorrect, "ab → ba") || !strings.Contains(unicodeCorrect, "стоит 2") {
+		t.Errorf("ответ про Unicode должен показывать расстояние 2 для ab → ba: %q", unicodeCorrect)
+	}
+	for _, want := range []string{"ErrInvalidUTF8", "U+00E9", "U+0301"} {
+		if !strings.Contains(unicodeQ.Explanation, want) {
+			t.Errorf("пояснение про Unicode не содержит %q: %q", want, unicodeQ.Explanation)
+		}
+	}
+
+	// Правильные ответы не должны стоять на одной и той же позиции:
+	// иначе вариант угадывается по шаблону, не читая вопрос.
+	allSame := true
+	for _, q := range module.Questions[1:] {
+		if q.Correct != module.Questions[0].Correct {
+			allSame = false
+			break
+		}
+	}
+	if allSame {
+		t.Errorf("во всех вопросах dp-levenshtein правильный ответ на позиции %d; распределите ответы по разным позициям",
+			module.Questions[0].Correct)
+	}
+}
+
 // Регрессия тикета 39 (ревью): семантически нагруженные формулировки
 // вопросов модуля b-trees. Связь «k ключей — k + 1 потомок» обязана
 // оговаривать внутренний узел (у листа потомков нет), а вопрос о
