@@ -71,6 +71,17 @@ func TestLevenshteinDistanceAndScript(t *testing.T) {
 			},
 		},
 		{
+			// Регистр не меняется: «A» и «a» — разные rune, поэтому
+			// расстояние 1 и единственная правка — замена.
+			name:         "регистр различается",
+			source:       "A",
+			target:       "a",
+			wantDistance: 1,
+			wantSteps: []dp.Step{
+				{Op: dp.Replace, A: 'A', B: 'a'},
+			},
+		},
+		{
 			name:         "классический kitten → sitting",
 			source:       "kitten",
 			target:       "sitting",

@@ -5,6 +5,7 @@
 package dp
 
 import (
+	"slices"
 	"unicode/utf8"
 
 	"github.com/EvgeniiIvanov/algo/algorithms"
@@ -65,7 +66,7 @@ func Levenshtein(a, b string) (EditScript, error) {
 // LevenshteinWithEmitter — Levenshtein в режиме наблюдения: каждый шаг
 // сопровождается событием в emitter (ADR-0001). Результат и семантика те
 // же, что в quiet mode; emitter может быть nil.
-func LevenshteinWithEmitter(a, b string, emitter algorithms.Emitter[DpEvent]) (EditScript, error) {
+func LevenshteinWithEmitter(a, b string, emitter algorithms.Emitter[LevenshteinEvent]) (EditScript, error) {
 	if !utf8.ValidString(a) || !utf8.ValidString(b) {
 		return EditScript{}, ErrInvalidUTF8
 	}
@@ -74,7 +75,7 @@ func LevenshteinWithEmitter(a, b string, emitter algorithms.Emitter[DpEvent]) (E
 
 // levenshtein — единственная копия алгоритма: quiet mode — это тот же
 // bottom-up проход с nil-эмиттером.
-func levenshtein(a, b []rune, emitter algorithms.Emitter[DpEvent]) EditScript {
+func levenshtein(a, b []rune, emitter algorithms.Emitter[LevenshteinEvent]) EditScript {
 	n, m := len(a), len(b)
 
 	d := make([][]int, n+1)
@@ -180,19 +181,12 @@ func levenshtein(a, b []rune, emitter algorithms.Emitter[DpEvent]) EditScript {
 	dist := d[n][m]
 	// ResultEvent получает копию Steps: эмиттер может сохранить или
 	// изменить событие, не затрагивая возвращаемый EditScript.
-	emit(emitter, ResultEvent{Distance: dist, Steps: cloneSteps(steps)})
+	emit(emitter, ResultEvent{Distance: dist, Steps: slices.Clone(steps)})
 
 	return EditScript{Distance: dist, Steps: steps}
 }
 
-// cloneSteps копирует шаги, чтобы событие и результат не делили mutable slice.
-func cloneSteps(steps []Step) []Step {
-	cloned := make([]Step, len(steps))
-	copy(cloned, steps)
-	return cloned
-}
-
-func emit(emitter algorithms.Emitter[DpEvent], event DpEvent) {
+func emit(emitter algorithms.Emitter[LevenshteinEvent], event LevenshteinEvent) {
 	if emitter != nil {
 		emitter.Emit(event)
 	}

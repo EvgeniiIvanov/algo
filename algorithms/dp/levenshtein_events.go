@@ -1,8 +1,8 @@
 package dp
 
-// DpEvent — маркер-интерфейс событий расстояния Левенштейна (sealed): вне
-// пакета свои события реализовать нельзя.
-type DpEvent interface{ isDpEvent() }
+// LevenshteinEvent — маркер-интерфейс событий расстояния Левенштейна
+// (sealed): вне пакета свои события реализовать нельзя.
+type LevenshteinEvent interface{ isLevenshteinEvent() }
 
 // InitEvent — присвоение базовой ячейки таблицы: (0,0), первая строка или
 // первый столбец. FromI/FromJ указывают ячейку, из которой получено
@@ -49,7 +49,7 @@ type ResultEvent struct {
 	Steps    []Step
 }
 
-func (InitEvent) isDpEvent()      {}
-func (CellEvent) isDpEvent()      {}
-func (BacktrackEvent) isDpEvent() {}
-func (ResultEvent) isDpEvent()    {}
+func (InitEvent) isLevenshteinEvent()      {}
+func (CellEvent) isLevenshteinEvent()      {}
+func (BacktrackEvent) isLevenshteinEvent() {}
+func (ResultEvent) isLevenshteinEvent()    {}

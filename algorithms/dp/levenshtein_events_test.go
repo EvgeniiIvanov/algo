@@ -11,9 +11,9 @@ import (
 
 // spyDpEmitter — тестовый Emitter: собирает события Левенштейна в слайс
 // для проверки последовательности шагов.
-type spyDpEmitter []dp.DpEvent
+type spyDpEmitter []dp.LevenshteinEvent
 
-func (s *spyDpEmitter) Emit(event dp.DpEvent) { *s = append(*s, event) }
+func (s *spyDpEmitter) Emit(event dp.LevenshteinEvent) { *s = append(*s, event) }
 
 // TestLevenshteinEventsSequence проверяет значимую последовательность
 // событий на маленьком входе: базовые ячейки, две внутренние ячейки,
@@ -26,7 +26,7 @@ func TestLevenshteinEventsSequence(t *testing.T) {
 		t.Fatalf("LevenshteinWithEmitter вернул ошибку: %v", err)
 	}
 
-	want := []dp.DpEvent{
+	want := []dp.LevenshteinEvent{
 		dp.InitEvent{I: 0, J: 0, Value: 0, Op: dp.Match, FromI: -1, FromJ: -1},
 		dp.InitEvent{I: 0, J: 1, Value: 1, Op: dp.Insert, FromI: 0, FromJ: 0},
 		dp.InitEvent{I: 0, J: 2, Value: 2, Op: dp.Insert, FromI: 0, FromJ: 1},
@@ -54,8 +54,8 @@ func TestLevenshteinEventsSequence(t *testing.T) {
 		},
 	}
 
-	if !reflect.DeepEqual([]dp.DpEvent(spy), want) {
-		t.Fatalf("последовательность событий:\n получено %v\n ожидалось %v", []dp.DpEvent(spy), want)
+	if !reflect.DeepEqual([]dp.LevenshteinEvent(spy), want) {
+		t.Fatalf("последовательность событий:\n получено %v\n ожидалось %v", []dp.LevenshteinEvent(spy), want)
 	}
 	if script.Distance != 1 {
 		t.Errorf("расстояние = %d, ожидалось 1", script.Distance)
@@ -204,7 +204,7 @@ func TestLevenshteinWithEmitterRejectsInvalidUTF8(t *testing.T) {
 }
 
 // lastResultEvent возвращает последний ResultEvent из потока событий.
-func lastResultEvent(events []dp.DpEvent) (dp.ResultEvent, bool) {
+func lastResultEvent(events []dp.LevenshteinEvent) (dp.ResultEvent, bool) {
 	for i := len(events) - 1; i >= 0; i-- {
 		if result, ok := events[i].(dp.ResultEvent); ok {
 			return result, true
