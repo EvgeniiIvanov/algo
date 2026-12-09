@@ -9,6 +9,7 @@
 import type { GraphScenario } from "./graph";
 import type { HeapItemInput } from "./heap";
 import type { DijkstraScenario } from "./dijkstra";
+import type { LevenshteinScenario } from "./levenshtein";
 import type { Frame } from "./types";
 
 /** Один кадр из SSE-порции. Бросает Error, если данных нет или JSON кривой. */
@@ -249,6 +250,20 @@ export function buildDijkstraRunURL(scenario: DijkstraScenario): string {
     params.set("target", String(scenario.target));
   }
   return runURL("dijkstra", params);
+}
+
+/**
+ * Построить URL запуска Run Левенштейна: source и target — строки как есть
+ * (URLSearchParams кодирует Unicode). Оба параметра присутствуют всегда —
+ * пустая строка валидна и уезжает пустым значением. Вход уже разобран и
+ * валидирован на фронте (levenshtein.ts); здесь только сериализация.
+ */
+export function buildLevenshteinRunURL(scenario: LevenshteinScenario): string {
+  const params = new URLSearchParams({
+    source: scenario.source,
+    target: scenario.target,
+  });
+  return runURL("levenshtein", params);
 }
 
 /**

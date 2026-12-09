@@ -11,6 +11,7 @@ export const KIND_TRIE = "trie" as const;
 export const KIND_GRAPH = "graph" as const;
 export const KIND_HEAP = "heap" as const;
 export const KIND_DIJKSTRA = "dijkstra" as const;
+export const KIND_LEVENSHTEIN = "levenshtein" as const;
 export type ArrayKind = typeof KIND_ARRAY;
 export type StructureKind = typeof KIND_STRUCTURE;
 export type HashTableKind = typeof KIND_HASH_TABLE;
@@ -20,6 +21,7 @@ export type TrieKind = typeof KIND_TRIE;
 export type GraphKind = typeof KIND_GRAPH;
 export type HeapKind = typeof KIND_HEAP;
 export type DijkstraKind = typeof KIND_DIJKSTRA;
+export type LevenshteinKind = typeof KIND_LEVENSHTEIN;
 export type Kind =
   | ArrayKind
   | StructureKind
@@ -30,6 +32,7 @@ export type Kind =
   | GraphKind
   | HeapKind
   | DijkstraKind
+  | LevenshteinKind
   | (string & { readonly __brand?: unique symbol });
 
 /** Снимок массива — `Data` кадра для бинарного поиска. */
@@ -609,6 +612,79 @@ export interface DijkstraSnapshot {
   result: string;
 }
 
+/** Фазы кадра kind="levenshtein". */
+export const LEVENSHTEIN_PHASES = ["base", "fill", "backtrack", "result"] as const;
+export type LevenshteinPhase = (typeof LEVENSHTEIN_PHASES)[number];
+
+/** Ячейка DP-таблицы: значение и признак вычисленности. */
+export interface LevenshteinCell {
+  /** Значение ячейки; у невычисленной — 0. */
+  value: number;
+  /** Вычислена ли ячейка (false — ячейка ещё неизвестна). */
+  known: boolean;
+}
+
+/** Координаты ячейки таблицы: i — префикс source, j — префикс target. */
+export interface LevenshteinCellRef {
+  i: number;
+  j: number;
+}
+
+/** Три кандидата внутренней ячейки и операция диагонали. */
+export interface LevenshteinCandidates {
+  delete: number;
+  insert: number;
+  diag: number;
+  /** "match" или "replace". */
+  diagOp: string;
+}
+
+/** Один переход обратного прохода: из (i, j) в (nextI, nextJ). */
+export interface LevenshteinPathStep extends LevenshteinCellRef {
+  op: string;
+  /** Rune исходной строки; пусто — операция её не использует. */
+  a: string;
+  /** Rune целевой строки; пусто — операция её не использует. */
+  b: string;
+  nextI: number;
+  nextJ: number;
+}
+
+/** Одна операция итогового edit script в прямом порядке преобразования. */
+export interface LevenshteinScriptStep {
+  op: string;
+  a: string;
+  b: string;
+}
+
+/**
+ * Снимок Левенштейна — `Data` кадра kind="levenshtein" (зеркало
+ * render.LevenshteinSnapshot). Самодостаточен (ADR-0002): source/target и
+ * полная таблица копируются в каждый кадр, состояние шага — фаза, активная
+ * ячейка, кандидаты, путь и итог.
+ */
+export interface LevenshteinSnapshot {
+  /** Rune исходной строки: каждая rune — строка из одного символа. */
+  source: string[];
+  /** Rune целевой строки: каждая rune — строка из одного символа. */
+  target: string[];
+  /** Таблица (source.length+1) × (target.length+1). */
+  table: LevenshteinCell[][];
+  phase: LevenshteinPhase;
+  /** Активная ячейка; null — шаг без ячейки. */
+  active: LevenshteinCellRef | null;
+  /** Кандидаты шага; null — шаг не вычисляет внутреннюю ячейку. */
+  candidates: LevenshteinCandidates | null;
+  /** Выбранная операция шага; пусто — операции нет. */
+  chosen: string;
+  /** Переходы обратного прохода в порядке (m,n) → (0,0). */
+  path: LevenshteinPathStep[];
+  /** Расстояние; -1 — ещё не вычислено. */
+  distance: number;
+  /** Итоговый edit script; пусто до кадра result. */
+  script: LevenshteinScriptStep[];
+}
+
 /** Кадр визуализации. Самодостаточен (ADR-0002). */
 export interface Frame {
   /** Порядковый номер шага, начиная с 1. */
@@ -627,5 +703,6 @@ export interface Frame {
     | GraphSnapshot
     | HeapSnapshot
     | DijkstraSnapshot
+    | LevenshteinSnapshot
     | { readonly [key: string]: unknown };
 }

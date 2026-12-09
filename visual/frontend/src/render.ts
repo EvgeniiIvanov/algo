@@ -22,6 +22,7 @@ import {
   KIND_GRAPH,
   KIND_HASH_TABLE,
   KIND_HEAP,
+  KIND_LEVENSHTEIN,
   KIND_SORT,
   KIND_STRUCTURE,
   KIND_TREE,
@@ -29,6 +30,7 @@ import {
   GRAPH_EDGE_STATES,
   GRAPH_VERTEX_COLORS,
   HEAP_PHASES,
+  LEVENSHTEIN_PHASES,
   TRIE_EDGE_STATES,
   TRIE_RESULT_VALUES,
   type ArraySnapshot,
@@ -47,6 +49,13 @@ import {
   type HeapPair,
   type HeapSnapshot,
   type HeapSwapData,
+  type LevenshteinCandidates,
+  type LevenshteinCell,
+  type LevenshteinCellRef,
+  type LevenshteinPathStep,
+  type LevenshteinPhase,
+  type LevenshteinScriptStep,
+  type LevenshteinSnapshot,
   type SortHighlight,
   type SortRange,
   type SortSnapshot,
@@ -2550,6 +2559,415 @@ function dijkstraWeightLabelPoint(
   return [(x1 + x2) / 2, (y1 + y2) / 2 - 1.5];
 }
 
+// Ветка kind="levenshtein": снимок расстояния Левенштейна маршрута
+// /api/run/levenshtein (зеркало render.LevenshteinSnapshot). Source/target и
+// полная DP-таблица копируются в каждый кадр; состояние шага — фаза,
+// активная ячейка, кандидаты, выбранная операция, путь обратного прохода и
+// итоговый edit script.
+
+/** Операции edit script — закрытое множество снимка Левенштейна. */
+const LEVENSHTEIN_OPS = ["match", "replace", "insert", "delete"] as const;
+
+/** Русские подписи фаз кадра Левенштейна. */
+const LEVENSHTEIN_PHASE_LABELS: Record<LevenshteinPhase, string> = {
+  base: "базовые случаи",
+  fill: "заполнение таблицы",
+  backtrack: "обратный проход",
+  result: "итог",
+};
+
+/** Русские подписи операций Левенштейна. */
+const LEVENSHTEIN_OP_LABELS: Record<string, string> = {
+  match: "совпадение",
+  replace: "замена",
+  insert: "вставка",
+  delete: "удаление",
+};
+
+/** Целое поле снимка Левенштейна. */
+function levenshteinInt(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    throw new Error(`снимок Левенштейна: поле ${field} должно быть целым числом`);
+  }
+  return value;
+}
+
+/** Является ли значение одной Unicode rune (или пустой строкой). */
+function isLevenshteinRune(value: unknown, allowEmpty: boolean, field: string): string {
+  if (typeof value !== "string") {
+    throw new Error(`снимок Левенштейна: поле ${field} должно быть строкой`);
+  }
+  const runes = Array.from(value);
+  if (runes.length > 1 || (!allowEmpty && runes.length !== 1)) {
+    throw new Error(`снимок Левенштейна: поле ${field} должно быть одной rune`);
+  }
+  // Суррогат-одиночка тоже даёт Array.from(...).length === 1, но не является
+  // Unicode scalar value; снимок сервера всегда валиден — проверяем явно.
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) {
+        throw new Error(`снимок Левенштейна: поле ${field} содержит одиночную UTF-16 surrogate`);
+      }
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      throw new Error(`снимок Левенштейна: поле ${field} содержит одиночную UTF-16 surrogate`);
+    }
+  }
+  return value;
+}
+
+/** Проверка операции снимка Левенштейна (пустая строка — операция не задана). */
+function isLevenshteinOp(value: unknown, allowEmpty: boolean): value is string {
+  if (typeof value !== "string") return false;
+  if (value === "") return allowEmpty;
+  return (LEVENSHTEIN_OPS as readonly string[]).includes(value);
+}
+
+/** Внутренний помощник: бросает, если снимок не похож на снимок Левенштейна. */
+function asLevenshteinSnapshot(data: unknown): LevenshteinSnapshot {
+  if (data === null || typeof data !== "object") {
+    throw new Error("снимок не объект");
+  }
+  const obj = data as Record<string, unknown>;
+
+  if (!Array.isArray(obj.source)) {
+    throw new Error("снимок Левенштейна: поле source должно быть массивом");
+  }
+  const source = obj.source.map((r, i) => isLevenshteinRune(r, true, `source[${i}]`));
+  if (!Array.isArray(obj.target)) {
+    throw new Error("снимок Левенштейна: поле target должно быть массивом");
+  }
+  const target = obj.target.map((r, i) => isLevenshteinRune(r, true, `target[${i}]`));
+
+  const rows = source.length + 1;
+  const cols = target.length + 1;
+  if (!Array.isArray(obj.table) || obj.table.length !== rows) {
+    throw new Error(
+      `снимок Левенштейна: поле table должно быть массивом длины ${rows}`,
+    );
+  }
+  const table: LevenshteinCell[][] = obj.table.map((row, i) => {
+    if (!Array.isArray(row) || row.length !== cols) {
+      throw new Error(
+        `снимок Левенштейна: строка table[${i}] должна быть массивом длины ${cols}`,
+      );
+    }
+    return row.map((raw, j) => {
+      if (raw === null || typeof raw !== "object") {
+        throw new Error(
+          `снимок Левенштейна: ячейка table[${i}][${j}] — объект {value, known}`,
+        );
+      }
+      const cell = raw as Record<string, unknown>;
+      const value = levenshteinInt(cell.value, `table[${i}][${j}].value`);
+      if (value < 0) {
+        throw new Error(`снимок Левенштейна: значение table[${i}][${j}] не может быть отрицательным`);
+      }
+      if (typeof cell.known !== "boolean") {
+        throw new Error(`снимок Левенштейна: поле table[${i}][${j}].known должно быть булевым`);
+      }
+      return { value, known: cell.known };
+    });
+  });
+
+  if (
+    typeof obj.phase !== "string" ||
+    !(LEVENSHTEIN_PHASES as readonly string[]).includes(obj.phase)
+  ) {
+    throw new Error(
+      `снимок Левенштейна: поле phase должно быть одним из ${LEVENSHTEIN_PHASES.join(", ")}`,
+    );
+  }
+  const phase = obj.phase as LevenshteinPhase;
+
+  let active: LevenshteinCellRef | null = null;
+  if (obj.active !== null) {
+    if (obj.active === undefined || typeof obj.active !== "object") {
+      throw new Error("снимок Левенштейна: поле active должно быть null или объектом {i, j}");
+    }
+    const raw = obj.active as Record<string, unknown>;
+    const i = levenshteinInt(raw.i, "active.i");
+    const j = levenshteinInt(raw.j, "active.j");
+    if (i < 0 || i >= rows || j < 0 || j >= cols) {
+      throw new Error(`снимок Левенштейна: активная ячейка (${i}, ${j}) вне таблицы`);
+    }
+    active = { i, j };
+  }
+
+  let candidates: LevenshteinCandidates | null = null;
+  if (obj.candidates !== null) {
+    if (obj.candidates === undefined || typeof obj.candidates !== "object") {
+      throw new Error(
+        "снимок Левенштейна: поле candidates должно быть null или объектом {delete, insert, diag, diagOp}",
+      );
+    }
+    const raw = obj.candidates as Record<string, unknown>;
+    const del = levenshteinInt(raw.delete, "candidates.delete");
+    const ins = levenshteinInt(raw.insert, "candidates.insert");
+    const diag = levenshteinInt(raw.diag, "candidates.diag");
+    if (del < 0 || ins < 0 || diag < 0) {
+      throw new Error("снимок Левенштейна: кандидаты не могут быть отрицательными");
+    }
+    if (raw.diagOp !== "match" && raw.diagOp !== "replace") {
+      throw new Error("снимок Левенштейна: поле candidates.diagOp должно быть match или replace");
+    }
+    candidates = { delete: del, insert: ins, diag, diagOp: raw.diagOp };
+  }
+
+  if (!isLevenshteinOp(obj.chosen, true)) {
+    throw new Error(
+      `снимок Левенштейна: поле chosen должно быть операцией (${LEVENSHTEIN_OPS.join(", ")}) или пустым`,
+    );
+  }
+
+  if (!Array.isArray(obj.path)) {
+    throw new Error("снимок Левенштейна: поле path должно быть массивом");
+  }
+  const path: LevenshteinPathStep[] = obj.path.map((raw, k) => {
+    if (raw === null || typeof raw !== "object") {
+      throw new Error(`снимок Левенштейна: переход path[${k}] — объект`);
+    }
+    const step = raw as Record<string, unknown>;
+    const i = levenshteinInt(step.i, `path[${k}].i`);
+    const j = levenshteinInt(step.j, `path[${k}].j`);
+    const nextI = levenshteinInt(step.nextI, `path[${k}].nextI`);
+    const nextJ = levenshteinInt(step.nextJ, `path[${k}].nextJ`);
+    if (i < 0 || i >= rows || j < 0 || j >= cols || nextI < 0 || nextI >= rows || nextJ < 0 || nextJ >= cols) {
+      throw new Error(`снимок Левенштейна: переход path[${k}] вне таблицы`);
+    }
+    if (!isLevenshteinOp(step.op, false)) {
+      throw new Error(`снимок Левенштейна: операция path[${k}].op неизвестна`);
+    }
+    return {
+      i,
+      j,
+      op: step.op,
+      a: isLevenshteinRune(step.a, true, `path[${k}].a`),
+      b: isLevenshteinRune(step.b, true, `path[${k}].b`),
+      nextI,
+      nextJ,
+    };
+  });
+
+  const distance = levenshteinInt(obj.distance, "distance");
+  if (distance < -1) {
+    throw new Error("снимок Левенштейна: поле distance не меньше -1");
+  }
+
+  if (!Array.isArray(obj.script)) {
+    throw new Error("снимок Левенштейна: поле script должно быть массивом");
+  }
+  const script: LevenshteinScriptStep[] = obj.script.map((raw, k) => {
+    if (raw === null || typeof raw !== "object") {
+      throw new Error(`снимок Левенштейна: операция script[${k}] — объект {op, a, b}`);
+    }
+    const step = raw as Record<string, unknown>;
+    if (!isLevenshteinOp(step.op, false)) {
+      throw new Error(`снимок Левенштейна: операция script[${k}].op неизвестна`);
+    }
+    return {
+      op: step.op,
+      a: isLevenshteinRune(step.a, true, `script[${k}].a`),
+      b: isLevenshteinRune(step.b, true, `script[${k}].b`),
+    };
+  });
+
+  return {
+    source,
+    target,
+    table,
+    phase,
+    active,
+    candidates,
+    chosen: obj.chosen,
+    path,
+    distance,
+    script,
+  };
+}
+
+/** Является ли кадр снимком Левенштейна с допустимыми полями. */
+export function isLevenshteinFrame(frame: Frame): boolean {
+  if (frame.kind !== KIND_LEVENSHTEIN) return false;
+  try {
+    asLevenshteinSnapshot(frame.data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Подпись операции script: «replace a→b» / «insert b» / «delete a». */
+function levenshteinScriptLabel(step: LevenshteinScriptStep): string {
+  const label = LEVENSHTEIN_OP_LABELS[step.op] ?? step.op;
+  if (step.a !== "" && step.b !== "") return `${label} ${step.a}→${step.b}`;
+  if (step.a !== "") return `${label} ${step.a}`;
+  if (step.b !== "") return `${label} ${step.b}`;
+  return label;
+}
+
+/** Подпись последовательности rune: «cat»; пустая — «∅». */
+function levenshteinRunesLabel(runes: string[]): string {
+  return runes.length === 0 ? "∅" : runes.join("");
+}
+
+/**
+ * Ветка kind="levenshtein": source/target, DP-таблица с неизвестными
+ * ячейками, подсветка активной ячейки и пути обратного прохода, кандидаты и
+ * выбранная операция шага, итоговые расстояние и edit script. Кадр
+ * самодостаточен — перерисовывается целиком.
+ */
+function renderLevenshtein(snap: LevenshteinSnapshot, containerEl: HTMLElement): void {
+  const wrap = document.createElement("div");
+  wrap.className = "levenshtein";
+
+  const caption = document.createElement("div");
+  caption.className = "levenshtein-phase";
+  caption.dataset.phase = snap.phase;
+  caption.textContent = `Фаза: ${LEVENSHTEIN_PHASE_LABELS[snap.phase]}`;
+  wrap.appendChild(caption);
+
+  const mode = document.createElement("div");
+  mode.className = "levenshtein-mode";
+  mode.textContent = `Источник: ${levenshteinRunesLabel(snap.source)} → цель: ${levenshteinRunesLabel(snap.target)}`;
+  wrap.appendChild(mode);
+
+  if (snap.active !== null) {
+    const { i, j } = snap.active;
+    const cell = snap.table[i][j];
+    const active = document.createElement("div");
+    active.className = "levenshtein-active";
+    active.dataset.i = String(i);
+    active.dataset.j = String(j);
+    active.textContent = `Активная ячейка D[${i}][${j}]${cell.known ? ` = ${cell.value}` : " (ещё не вычислена)"}`;
+    wrap.appendChild(active);
+  }
+
+  if (snap.candidates !== null) {
+    const candidates = document.createElement("div");
+    candidates.className = "levenshtein-candidates";
+    candidates.dataset.delete = String(snap.candidates.delete);
+    candidates.dataset.insert = String(snap.candidates.insert);
+    candidates.dataset.diag = String(snap.candidates.diag);
+    candidates.dataset.diagOp = snap.candidates.diagOp;
+    candidates.textContent = `Кандидаты: удаление ${snap.candidates.delete} · вставка ${snap.candidates.insert} · диагональ ${snap.candidates.diag} (${LEVENSHTEIN_OP_LABELS[snap.candidates.diagOp] ?? snap.candidates.diagOp})`;
+    wrap.appendChild(candidates);
+  }
+
+  if (snap.chosen !== "") {
+    const chosen = document.createElement("div");
+    chosen.className = "levenshtein-chosen";
+    chosen.dataset.chosen = snap.chosen;
+    chosen.textContent = `Выбранная операция: ${LEVENSHTEIN_OP_LABELS[snap.chosen] ?? snap.chosen}`;
+    wrap.appendChild(chosen);
+  }
+
+  wrap.appendChild(levenshteinTable(snap));
+
+  if (snap.path.length > 0) {
+    const path = document.createElement("div");
+    path.className = "levenshtein-path";
+    const cells = snap.path.map((step) => `(${step.i},${step.j})`);
+    const last = snap.path[snap.path.length - 1];
+    cells.push(`(${last.nextI},${last.nextJ})`);
+    const ops = snap.path.map((step) => {
+      const label = LEVENSHTEIN_OP_LABELS[step.op] ?? step.op;
+      if (step.a !== "" && step.b !== "") return `${label} ${step.a}→${step.b}`;
+      if (step.a !== "") return `${label} ${step.a}`;
+      if (step.b !== "") return `${label} ${step.b}`;
+      return label;
+    });
+    path.textContent = `Путь обратного прохода: ${cells.join(" → ")} · операции: ${ops.join(", ")}`;
+    wrap.appendChild(path);
+  }
+
+  if (snap.distance >= 0) {
+    const result = document.createElement("div");
+    result.className = "levenshtein-result";
+    result.dataset.distance = String(snap.distance);
+    result.textContent = `Расстояние: ${snap.distance}`;
+    wrap.appendChild(result);
+
+    const script = document.createElement("div");
+    script.className = "levenshtein-script";
+    script.textContent =
+      snap.script.length === 0
+        ? "Edit script: пусто"
+        : `Edit script: ${snap.script.map(levenshteinScriptLabel).join(", ")}`;
+    wrap.appendChild(script);
+  }
+
+  containerEl.replaceChildren(wrap);
+}
+
+/**
+ * DP-таблица Левенштейна: заголовки — rune source/target (∅ — пустой
+ * префикс), ячейки — значение известной или маркер неизвестной; активная
+ * ячейка и клетки пути обратного прохода подсвечены.
+ */
+function levenshteinTable(snap: LevenshteinSnapshot): HTMLElement {
+  const table = document.createElement("table");
+  table.className = "levenshtein-table";
+
+  const active = snap.active === null ? "" : `${snap.active.i},${snap.active.j}`;
+  const pathCells = new Set<string>();
+  for (const step of snap.path) {
+    pathCells.add(`${step.i},${step.j}`);
+    pathCells.add(`${step.nextI},${step.nextJ}`);
+  }
+
+  const head = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  const corner = document.createElement("th");
+  corner.textContent = "D";
+  headRow.appendChild(corner);
+  const emptyTarget = document.createElement("th");
+  emptyTarget.className = "levenshtein-header";
+  emptyTarget.textContent = "∅";
+  headRow.appendChild(emptyTarget);
+  for (const rune of snap.target) {
+    const th = document.createElement("th");
+    th.className = "levenshtein-header";
+    th.textContent = rune;
+    headRow.appendChild(th);
+  }
+  head.appendChild(headRow);
+  table.appendChild(head);
+
+  const body = document.createElement("tbody");
+  for (let i = 0; i <= snap.source.length; i++) {
+    const row = document.createElement("tr");
+    const header = document.createElement("th");
+    header.className = "levenshtein-header";
+    header.textContent = i === 0 ? "∅" : snap.source[i - 1];
+    row.appendChild(header);
+    for (let j = 0; j <= snap.target.length; j++) {
+      const cell = snap.table[i][j];
+      const td = document.createElement("td");
+      td.className = "levenshtein-cell";
+      td.dataset.i = String(i);
+      td.dataset.j = String(j);
+      td.dataset.known = String(cell.known);
+      td.dataset.value = String(cell.value);
+      if (cell.known) {
+        td.classList.add("known");
+        td.textContent = String(cell.value);
+      } else {
+        td.classList.add("unknown");
+        td.textContent = "·";
+      }
+      if (`${i},${j}` === active) td.classList.add("active");
+      if (pathCells.has(`${i},${j}`)) td.classList.add("path");
+      row.appendChild(td);
+    }
+    body.appendChild(row);
+  }
+  table.appendChild(body);
+  return table;
+}
+
 /**
  * Отрисовать кадр в DOM. Возвращает true, если кадр был отрисован;
  * false — если kind не поддерживается (тогда узлы остаются нетронутыми).
@@ -2587,6 +3005,12 @@ export function renderFrame(
     const snap = asDijkstraSnapshot(frame.data);
     explanationEl.textContent = frame.explanation;
     renderDijkstra(snap, arrayEl);
+    return true;
+  }
+  if (frame.kind === KIND_LEVENSHTEIN) {
+    const snap = asLevenshteinSnapshot(frame.data);
+    explanationEl.textContent = frame.explanation;
+    renderLevenshtein(snap, arrayEl);
     return true;
   }
   if (frame.kind === KIND_STRUCTURE) {

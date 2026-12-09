@@ -1185,3 +1185,102 @@ code {
 .dijkstra .graph-edge.active[data-state="unchanged"] {
   stroke: #b45309;
 }
+
+/* Кадр kind="levenshtein": DP-таблица с заголовками-рунами, неизвестные
+   ячейки, активная ячейка шага и путь обратного прохода; под таблицей —
+   кандидаты, выбранная операция, путь и итоговый edit script. */
+.levenshtein {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.levenshtein-phase {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.levenshtein-mode {
+  font-size: 14px;
+}
+
+.levenshtein-active,
+.levenshtein-chosen,
+.levenshtein-result {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.levenshtein-active {
+  color: var(--accent);
+}
+
+.levenshtein-candidates {
+  font-size: 14px;
+  color: #b45309;
+}
+
+.levenshtein-path {
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.levenshtein-result {
+  color: var(--found);
+}
+
+.levenshtein-script {
+  font-size: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.levenshtein-table {
+  border-collapse: collapse;
+  width: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+}
+
+.levenshtein-table th,
+.levenshtein-table td {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.levenshtein-table .levenshtein-header {
+  color: var(--muted);
+  font-weight: 600;
+  background: var(--out);
+  border: 1px solid var(--line);
+}
+
+.levenshtein-cell {
+  border: 1px solid var(--line);
+  background: white;
+}
+
+.levenshtein-cell.unknown {
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.levenshtein-cell.known {
+  color: var(--fg);
+}
+
+.levenshtein-cell.path {
+  background: var(--in-range);
+}
+
+.levenshtein-cell.active {
+  background: var(--mid);
+  border-color: #b45309;
+  color: white;
+  font-weight: 700;
+}

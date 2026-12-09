@@ -12,6 +12,7 @@ import {
   buildGraphRunURL,
   buildHashTableRunURL,
   buildHeapRunURL,
+  buildLevenshteinRunURL,
   buildLinkedListRunURL,
   buildListRunURL,
   buildQueueRunURL,
@@ -41,6 +42,7 @@ import { checkTrieNodeLimit, parseTrieScenario } from "./trie";
 import { parseGraphScenario } from "./graph";
 import { parseHeapItems } from "./heap";
 import { parseDijkstraScenario } from "./dijkstra";
+import { parseLevenshteinScenario } from "./levenshtein";
 import type { Frame } from "./types";
 
 const ALGORITHMS = [
@@ -56,6 +58,7 @@ const ALGORITHMS = [
   "graph",
   "heap",
   "dijkstra",
+  "levenshtein",
   // Маршруты сортировок — канонический список из sse.ts.
   ...SORT_ALGORITHMS,
 ] as const;
@@ -100,6 +103,8 @@ function init(): void {
   const dijkstraDirectedEl = getElement<HTMLSelectElement>("dijkstra-directed");
   const dijkstraStartEl = getElement<HTMLInputElement>("dijkstra-start");
   const dijkstraTargetEl = getElement<HTMLInputElement>("dijkstra-target");
+  const levenshteinSourceEl = getElement<HTMLInputElement>("levenshtein-source");
+  const levenshteinTargetEl = getElement<HTMLInputElement>("levenshtein-target");
   const binarySearchInputsEl = getElement<HTMLElement>("binary-search-inputs");
   const stackInputsEl = getElement<HTMLElement>("stack-inputs");
   const queueInputsEl = getElement<HTMLElement>("queue-inputs");
@@ -113,6 +118,7 @@ function init(): void {
   const graphInputsEl = getElement<HTMLElement>("graph-inputs");
   const heapInputsEl = getElement<HTMLElement>("heap-inputs");
   const dijkstraInputsEl = getElement<HTMLElement>("dijkstra-inputs");
+  const levenshteinInputsEl = getElement<HTMLElement>("levenshtein-inputs");
   const runEl = getElement<HTMLButtonElement>("run");
   const playerEl = getElement<HTMLElement>("player");
   const stepBackEl = getElement<HTMLButtonElement>("step-back");
@@ -150,6 +156,7 @@ function init(): void {
     graphInputsEl.hidden = algorithm !== "graph";
     heapInputsEl.hidden = algorithm !== "heap";
     dijkstraInputsEl.hidden = algorithm !== "dijkstra";
+    levenshteinInputsEl.hidden = algorithm !== "levenshtein";
     syncGraphModeFields();
   };
   algorithmEl.addEventListener("change", syncInputs);
@@ -249,6 +256,14 @@ function init(): void {
           target: dijkstraTargetEl.value,
         });
         url = buildDijkstraRunURL(scenario);
+      } else if (algorithm === "levenshtein") {
+        // Вход проверяем до Run зеркально с сервером: UTF-16 surrogate и
+        // лимит 20 rune; на сервер уходят сырые строки, пустая валидна.
+        const scenario = parseLevenshteinScenario({
+          source: levenshteinSourceEl.value,
+          target: levenshteinTargetEl.value,
+        });
+        url = buildLevenshteinRunURL(scenario);
       } else if (isSortAlgorithm(algorithm)) {
         const values = parseSortValues(sortValuesEl.value);
         url = buildSortRunURL(algorithm, values);
