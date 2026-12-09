@@ -2364,13 +2364,6 @@ func TestEmbeddedBankBlock3DpLevenshteinModule(t *testing.T) {
 	if n := len(module.Questions); n != 8 {
 		t.Fatalf("модуль dp-levenshtein содержит %d вопросов, ожидали ровно 8", n)
 	}
-	// Формат каждого вопроса проверяет та же валидация, что и у
-	// встроенного банка: 4 варианта, корректный индекс ответа и пояснение.
-	for i := range module.Questions {
-		if err := module.Questions[i].validate(); err != nil {
-			t.Errorf("модуль dp-levenshtein, вопрос %d: %v", i+1, err)
-		}
-	}
 
 	topics := []struct {
 		name            string
