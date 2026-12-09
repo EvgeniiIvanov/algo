@@ -9,17 +9,17 @@ import (
 	"github.com/EvgeniiIvanov/algo/algorithms/dp"
 )
 
-// spyDpEmitter — тестовый Emitter: собирает события Левенштейна в слайс
+// spyLevenshteinEmitter — тестовый Emitter: собирает события Левенштейна в слайс
 // для проверки последовательности шагов.
-type spyDpEmitter []dp.LevenshteinEvent
+type spyLevenshteinEmitter []dp.LevenshteinEvent
 
-func (s *spyDpEmitter) Emit(event dp.LevenshteinEvent) { *s = append(*s, event) }
+func (s *spyLevenshteinEmitter) Emit(event dp.LevenshteinEvent) { *s = append(*s, event) }
 
 // TestLevenshteinEventsSequence проверяет значимую последовательность
 // событий на маленьком входе: базовые ячейки, две внутренние ячейки,
 // backtracking и итог.
 func TestLevenshteinEventsSequence(t *testing.T) {
-	var spy spyDpEmitter
+	var spy spyLevenshteinEmitter
 
 	script, err := dp.LevenshteinWithEmitter("a", "ba", &spy)
 	if err != nil {
@@ -69,7 +69,7 @@ func TestLevenshteinEventCounts(t *testing.T) {
 	const source, target = "kitten", "sitting"
 	n, m := utf8.RuneCountInString(source), utf8.RuneCountInString(target)
 
-	var spy spyDpEmitter
+	var spy spyLevenshteinEmitter
 	script, err := dp.LevenshteinWithEmitter(source, target, &spy)
 	if err != nil {
 		t.Fatalf("LevenshteinWithEmitter вернул ошибку: %v", err)
@@ -131,7 +131,7 @@ func TestLevenshteinQuietAndEmitterAgree(t *testing.T) {
 		t.Run(tt[0]+"→"+tt[1], func(t *testing.T) {
 			quiet, quietErr := dp.Levenshtein(tt[0], tt[1])
 
-			var spy spyDpEmitter
+			var spy spyLevenshteinEmitter
 			observed, observedErr := dp.LevenshteinWithEmitter(tt[0], tt[1], &spy)
 
 			if quietErr != nil || observedErr != nil {
@@ -156,7 +156,7 @@ func TestLevenshteinQuietAndEmitterAgree(t *testing.T) {
 // ResultEvent и изменить его Steps, но возвращённый EditScript не должен
 // меняться; обратное направление тоже независимо.
 func TestResultEventStepsAreIndependent(t *testing.T) {
-	var spy spyDpEmitter
+	var spy spyLevenshteinEmitter
 
 	script, err := dp.LevenshteinWithEmitter("a", "b", &spy)
 	if err != nil {
@@ -189,7 +189,7 @@ func TestResultEventStepsAreIndependent(t *testing.T) {
 }
 
 func TestLevenshteinWithEmitterRejectsInvalidUTF8(t *testing.T) {
-	var spy spyDpEmitter
+	var spy spyLevenshteinEmitter
 
 	got, err := dp.LevenshteinWithEmitter(string([]byte{0xff}), "a", &spy)
 	if !errors.Is(err, dp.ErrInvalidUTF8) {
