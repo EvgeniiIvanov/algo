@@ -2469,6 +2469,138 @@ func TestEmbeddedBankBlock3DpLevenshteinModule(t *testing.T) {
 	}
 }
 
+// Тест модуля tsp-complexity Блока 3 (тикет 63): набор идёт сразу после
+// dp-levenshtein, содержит ровно 8 вопросов в существующем формате и
+// покрывает темы модуля — постановку TSP и decision-версию, рост перебора
+// и Held–Karp, смысл P/NP и проверку сертификата, NP-hard против
+// NP-complete и открытый P vs NP, эвристику против приближения, nearest
+// neighbor, 2-opt и metric TSP с гарантиями MST-удвоения и Christofides.
+// Маркеры уникальны в текстах вопросов модуля.
+func TestEmbeddedBankBlock3TSPComplexityModule(t *testing.T) {
+	block3 := embeddedBlock(t, "block-3")
+	assertModulesInOrder(t, block3.Modules,
+		"graph-basics", "heap", "dijkstra", "greedy", "dp-levenshtein", "tsp-complexity")
+	dpIdx := moduleIndexByID(block3.Modules, "dp-levenshtein")
+	tspIdx := moduleIndexByID(block3.Modules, "tsp-complexity")
+	if tspIdx != dpIdx+1 {
+		t.Errorf("модуль tsp-complexity (индекс %d) должен идти сразу после dp-levenshtein (индекс %d)", tspIdx, dpIdx)
+	}
+
+	module := embeddedModule(t, "block-3", "tsp-complexity")
+	if n := len(module.Questions); n != 8 {
+		t.Fatalf("модуль tsp-complexity содержит %d вопросов, ожидали ровно 8", n)
+	}
+
+	topics := []struct {
+		name            string
+		marker          string
+		wantCorrect     string
+		wantExplanation string
+	}{
+		{"постановка и decision-версия", "оптимизационная постановка", "существует ли тур стоимостью не более K", "список городов"},
+		{"перебор и Held–Karp", "Held–Karp", "(n−1)!", "не полиномиальный алгоритм"},
+		{"P, NP и сертификат", "классу NP", "проверяется за полиномиальное время", "P ⊆ NP"},
+		{"NP-hard, NP-complete и сведение", "полиномиальное сведение", "не обязана принадлежать NP", "остаётся открытым"},
+		{"эвристика против приближения", "эвристика отличается", "явно оговорённых предпосылках", "α · OPT"},
+		{"nearest neighbor", "ближайшего соседа", "без гарантии глобальной оптимальности", "неоптимальный тур"},
+		{"2-opt и локальный оптимум", "2-opt", "локальный оптимум относительно этих переходов", "строго уменьшает стоимость"},
+		{"metric TSP, MST и Christofides", "MST", "симметричного metric TSP", "неравенству треугольника"},
+	}
+	for _, topic := range topics {
+		q := questionByMarker(t, "tsp-complexity", module.Questions, topic.marker)
+		if got := q.Options[q.Correct]; !strings.Contains(got, topic.wantCorrect) {
+			t.Errorf("%s: правильный ответ %q не содержит %q", topic.name, got, topic.wantCorrect)
+		}
+		if !strings.Contains(q.Explanation, topic.wantExplanation) {
+			t.Errorf("%s: пояснение %q не содержит %q", topic.name, q.Explanation, topic.wantExplanation)
+		}
+	}
+
+	// Перебор: старт фиксирован, симметрия делит число туров на два,
+	// Held–Karp точнее перебора, но остаётся экспоненциальным.
+	brute := questionByMarker(t, "tsp-complexity", module.Questions, "Held–Karp")
+	bruteCorrect := brute.Options[brute.Correct]
+	for _, want := range []string{"(n−1)!/2", "симметричного", "O(n² 2ⁿ)", "экспоненциальным"} {
+		if !strings.Contains(bruteCorrect, want) {
+			t.Errorf("ответ про перебор и Held–Karp не содержит %q: %q", want, bruteCorrect)
+		}
+	}
+
+	// Decision-TSP лежит в NP: сертификат-маршрут проверяется за
+	// полиномиальное время; NP не означает «неполиномиальные».
+	np := questionByMarker(t, "tsp-complexity", module.Questions, "классу NP")
+	npCorrect := np.Options[np.Correct]
+	for _, want := range []string{"сертификатом", "P ⊆ NP"} {
+		if !strings.Contains(npCorrect, want) {
+			t.Errorf("ответ про NP не содержит %q: %q", want, npCorrect)
+		}
+	}
+
+	// NP-полнота требует и принадлежности NP, и NP-трудности; вопрос
+	// P vs NP открыт, а полиномиальное сведение сохраняет ответы.
+	npc := questionByMarker(t, "tsp-complexity", module.Questions, "полиномиальное сведение")
+	npcCorrect := npc.Options[npc.Correct]
+	for _, want := range []string{"NP-трудна", "P = NP"} {
+		if !strings.Contains(npcCorrect, want) {
+			t.Errorf("ответ про NP-полноту не содержит %q: %q", want, npcCorrect)
+		}
+	}
+	if !strings.Contains(npc.Explanation, "сохраняет ответы") {
+		t.Errorf("пояснение про сведение должно говорить о сохранении ответов: %q", npc.Explanation)
+	}
+
+	// Гарантия приближения относится к оговорённым предпосылкам, а не
+	// к произвольному входу.
+	approx := questionByMarker(t, "tsp-complexity", module.Questions, "эвристика отличается")
+	if !strings.Contains(approx.Explanation, "оговорённого класса") {
+		t.Errorf("пояснение про приближение должно оговаривать класс входов: %q", approx.Explanation)
+	}
+
+	// Nearest neighbor может вернуть неоптимальный тур: пример A → B → C
+	// → A стоит 102 против 4 у A → C → B → A.
+	nn := questionByMarker(t, "tsp-complexity", module.Questions, "ближайшего соседа")
+	if !strings.Contains(nn.Explanation, "102") || !strings.Contains(nn.Explanation, "стоит 4") {
+		t.Errorf("пояснение про nearest neighbor должно показывать 102 против 4: %q", nn.Explanation)
+	}
+
+	// 2-opt применим к симметричному TSP; остановка даёт локальный
+	// оптимум, а не глобальный.
+	opt := questionByMarker(t, "tsp-complexity", module.Questions, "2-opt")
+	optCorrect := opt.Options[opt.Correct]
+	for _, want := range []string{"симметричного", "локальный оптимум"} {
+		if !strings.Contains(optCorrect, want) {
+			t.Errorf("ответ про 2-opt не содержит %q: %q", want, optCorrect)
+		}
+	}
+
+	// Metric TSP: MST-удвоение даёт 2 · OPT, Christofides — 3/2 · OPT;
+	// гарантии нельзя переносить на произвольные веса.
+	metric := questionByMarker(t, "tsp-complexity", module.Questions, "MST")
+	metricCorrect := metric.Options[metric.Correct]
+	for _, want := range []string{"неравенством треугольника", "w(MST) ≤ OPT", "2 · OPT", "3/2 · OPT"} {
+		if !strings.Contains(metricCorrect, want) {
+			t.Errorf("ответ про metric TSP не содержит %q: %q", want, metricCorrect)
+		}
+	}
+	if !strings.Contains(metric.Explanation, "нельзя переносить") {
+		t.Errorf("пояснение про metric TSP должно оговаривать область гарантии: %q", metric.Explanation)
+	}
+
+	// Правильные ответы не должны стоять на одной и той же позиции:
+	// иначе вариант угадывается по шаблону, не читая вопрос.
+	allSame := true
+	for _, q := range module.Questions[1:] {
+		if q.Correct != module.Questions[0].Correct {
+			allSame = false
+			break
+		}
+	}
+	if allSame {
+		t.Errorf("во всех вопросах tsp-complexity правильный ответ на позиции %d; распределите ответы по разным позициям",
+			module.Questions[0].Correct)
+	}
+}
+
 // Регрессия тикета 39 (ревью): семантически нагруженные формулировки
 // вопросов модуля b-trees. Связь «k ключей — k + 1 потомок» обязана
 // оговаривать внутренний узел (у листа потомков нет), а вопрос о
