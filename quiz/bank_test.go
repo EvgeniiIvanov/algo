@@ -221,6 +221,49 @@ func questionByMarker(t *testing.T, moduleID string, questions []Question, marke
 	return nil
 }
 
+// requireDistributedCorrectPositions проверяет, что правильные ответы
+// модуля не занимают единственную позицию: иначе вариант угадывается по
+// шаблону, не читая вопрос. Точное распределение и порядок позиций не
+// фиксируем — достаточно, чтобы набор использовал больше одной позиции.
+func requireDistributedCorrectPositions(t *testing.T, moduleID string, questions []Question) {
+	t.Helper()
+	if len(questions) == 0 {
+		t.Fatalf("в модуле %s нет вопросов", moduleID)
+	}
+	for _, q := range questions[1:] {
+		if q.Correct != questions[0].Correct {
+			return
+		}
+	}
+	t.Errorf("во всех вопросах %s правильный ответ на позиции %d; распределите ответы по разным позициям",
+		moduleID, questions[0].Correct)
+}
+
+// requireAllCorrectPositions проверяет, что правильные ответы модуля
+// занимают все позиции вариантов: иначе вариант угадывается по шаблону,
+// не читая вопрос. Формат банка фиксирует четыре варианта
+// (Question.validate), поэтому набор обязан покрыть все четыре позиции.
+func requireAllCorrectPositions(t *testing.T, moduleID string, questions []Question) {
+	t.Helper()
+	if len(questions) == 0 {
+		t.Fatalf("в модуле %s нет вопросов", moduleID)
+	}
+	positions := make([]int, len(questions))
+	seen := make([]bool, len(questions[0].Options))
+	for i, q := range questions {
+		positions[i] = q.Correct
+		if q.Correct >= 0 && q.Correct < len(seen) {
+			seen[q.Correct] = true
+		}
+	}
+	for pos, used := range seen {
+		if !used {
+			t.Errorf("в модуле %s нет вопроса с правильным ответом на позиции %d; позиции ответов: %v",
+				moduleID, pos, positions)
+		}
+	}
+}
+
 // containsAny сообщает, встречается ли в s хотя бы один из фрагментов.
 func containsAny(s string, fragments ...string) bool {
 	for _, f := range fragments {
@@ -2236,21 +2279,7 @@ func TestEmbeddedBankBlock3DijkstraModule(t *testing.T) {
 		t.Errorf("ответ про сложность должен называть O((V + E) log(E + 1)) и память O(V + E): %q", complexityCorrect)
 	}
 
-	// Правильные ответы не должны стоять на одной и той же позиции:
-	// иначе вариант угадывается по шаблону, не читая вопрос. Точное
-	// распределение и порядок позиций не фиксируем — достаточно, чтобы
-	// набор использовал больше одной позиции.
-	allSame := true
-	for _, q := range module.Questions[1:] {
-		if q.Correct != module.Questions[0].Correct {
-			allSame = false
-			break
-		}
-	}
-	if allSame {
-		t.Errorf("во всех вопросах dijkstra правильный ответ на позиции %d; распределите ответы по разным позициям",
-			module.Questions[0].Correct)
-	}
+	requireDistributedCorrectPositions(t, "dijkstra", module.Questions)
 }
 
 // Тест модуля greedy Блока 3 (тикет 56): набор идёт сразу после dijkstra,
@@ -2328,19 +2357,7 @@ func TestEmbeddedBankBlock3GreedyModule(t *testing.T) {
 		t.Errorf("пояснение про Дейкстру должно ссылаться на dijkstra.md: %q", dijkstra.Explanation)
 	}
 
-	// Правильные ответы не должны стоять на одной и той же позиции:
-	// иначе вариант угадывается по шаблону, не читая вопрос.
-	allSame := true
-	for _, q := range module.Questions[1:] {
-		if q.Correct != module.Questions[0].Correct {
-			allSame = false
-			break
-		}
-	}
-	if allSame {
-		t.Errorf("во всех вопросах greedy правильный ответ на позиции %d; распределите ответы по разным позициям",
-			module.Questions[0].Correct)
-	}
+	requireDistributedCorrectPositions(t, "greedy", module.Questions)
 }
 
 // Тест модуля dp-levenshtein Блока 3 (тикет 59): набор идёт сразу после
@@ -2454,19 +2471,7 @@ func TestEmbeddedBankBlock3DpLevenshteinModule(t *testing.T) {
 		}
 	}
 
-	// Правильные ответы не должны стоять на одной и той же позиции:
-	// иначе вариант угадывается по шаблону, не читая вопрос.
-	allSame := true
-	for _, q := range module.Questions[1:] {
-		if q.Correct != module.Questions[0].Correct {
-			allSame = false
-			break
-		}
-	}
-	if allSame {
-		t.Errorf("во всех вопросах dp-levenshtein правильный ответ на позиции %d; распределите ответы по разным позициям",
-			module.Questions[0].Correct)
-	}
+	requireDistributedCorrectPositions(t, "dp-levenshtein", module.Questions)
 }
 
 // Тест модуля tsp-complexity Блока 3 (тикет 63): набор идёт сразу после
@@ -2565,11 +2570,11 @@ func TestEmbeddedBankBlock3TSPComplexityModule(t *testing.T) {
 
 	// 2-opt применим к симметричному TSP; остановка даёт локальный
 	// оптимум, а не глобальный.
-	opt := questionByMarker(t, "tsp-complexity", module.Questions, "2-opt")
-	optCorrect := opt.Options[opt.Correct]
+	twoOpt := questionByMarker(t, "tsp-complexity", module.Questions, "2-opt")
+	twoOptCorrect := twoOpt.Options[twoOpt.Correct]
 	for _, want := range []string{"симметричного", "локальный оптимум"} {
-		if !strings.Contains(optCorrect, want) {
-			t.Errorf("ответ про 2-opt не содержит %q: %q", want, optCorrect)
+		if !strings.Contains(twoOptCorrect, want) {
+			t.Errorf("ответ про 2-opt не содержит %q: %q", want, twoOptCorrect)
 		}
 	}
 
@@ -2586,19 +2591,7 @@ func TestEmbeddedBankBlock3TSPComplexityModule(t *testing.T) {
 		t.Errorf("пояснение про metric TSP должно оговаривать область гарантии: %q", metric.Explanation)
 	}
 
-	// Правильные ответы не должны стоять на одной и той же позиции:
-	// иначе вариант угадывается по шаблону, не читая вопрос.
-	allSame := true
-	for _, q := range module.Questions[1:] {
-		if q.Correct != module.Questions[0].Correct {
-			allSame = false
-			break
-		}
-	}
-	if allSame {
-		t.Errorf("во всех вопросах tsp-complexity правильный ответ на позиции %d; распределите ответы по разным позициям",
-			module.Questions[0].Correct)
-	}
+	requireAllCorrectPositions(t, "tsp-complexity", module.Questions)
 }
 
 // Регрессия тикета 39 (ревью): семантически нагруженные формулировки
