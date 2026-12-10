@@ -43,6 +43,7 @@
 | Обнаружение циклов: directed white/gray/black, undirected visited+parent | [Циклы на графе](graph-cycles.md) | `algorithms/graphs/` |
 | Взвешенный граф: directed/undirected, веса `int64`, петли и дубликаты | [Взвешенный граф](weighted-graph.md) | `algorithms/graphs/` |
 | Дейкстра: min-куча, релаксация, устаревшие записи и путь | [Алгоритм Дейкстры](dijkstra.md) | `algorithms/graphs/` |
+| TSP, классы `P`/`NP` и эвристики (концептуальный обзор) | [TSP, сложность и эвристики](tsp-complexity.md) | — (концептуально, реализации нет) |
 
 ## Динамическое программирование
 
