@@ -221,6 +221,49 @@ func questionByMarker(t *testing.T, moduleID string, questions []Question, marke
 	return nil
 }
 
+// requireDistributedCorrectPositions проверяет, что правильные ответы
+// модуля не занимают единственную позицию: иначе вариант угадывается по
+// шаблону, не читая вопрос. Точное распределение и порядок позиций не
+// фиксируем — достаточно, чтобы набор использовал больше одной позиции.
+func requireDistributedCorrectPositions(t *testing.T, moduleID string, questions []Question) {
+	t.Helper()
+	if len(questions) == 0 {
+		t.Fatalf("в модуле %s нет вопросов", moduleID)
+	}
+	for _, q := range questions[1:] {
+		if q.Correct != questions[0].Correct {
+			return
+		}
+	}
+	t.Errorf("во всех вопросах %s правильный ответ на позиции %d; распределите ответы по разным позициям",
+		moduleID, questions[0].Correct)
+}
+
+// requireAllCorrectPositions проверяет, что правильные ответы модуля
+// занимают все позиции вариантов: иначе вариант угадывается по шаблону,
+// не читая вопрос. Формат банка фиксирует четыре варианта
+// (Question.validate), поэтому набор обязан покрыть все четыре позиции.
+func requireAllCorrectPositions(t *testing.T, moduleID string, questions []Question) {
+	t.Helper()
+	if len(questions) == 0 {
+		t.Fatalf("в модуле %s нет вопросов", moduleID)
+	}
+	positions := make([]int, len(questions))
+	seen := make([]bool, len(questions[0].Options))
+	for i, q := range questions {
+		positions[i] = q.Correct
+		if q.Correct >= 0 && q.Correct < len(seen) {
+			seen[q.Correct] = true
+		}
+	}
+	for pos, used := range seen {
+		if !used {
+			t.Errorf("в модуле %s нет вопроса с правильным ответом на позиции %d; позиции ответов: %v",
+				moduleID, pos, positions)
+		}
+	}
+}
+
 // containsAny сообщает, встречается ли в s хотя бы один из фрагментов.
 func containsAny(s string, fragments ...string) bool {
 	for _, f := range fragments {
@@ -2236,21 +2279,7 @@ func TestEmbeddedBankBlock3DijkstraModule(t *testing.T) {
 		t.Errorf("ответ про сложность должен называть O((V + E) log(E + 1)) и память O(V + E): %q", complexityCorrect)
 	}
 
-	// Правильные ответы не должны стоять на одной и той же позиции:
-	// иначе вариант угадывается по шаблону, не читая вопрос. Точное
-	// распределение и порядок позиций не фиксируем — достаточно, чтобы
-	// набор использовал больше одной позиции.
-	allSame := true
-	for _, q := range module.Questions[1:] {
-		if q.Correct != module.Questions[0].Correct {
-			allSame = false
-			break
-		}
-	}
-	if allSame {
-		t.Errorf("во всех вопросах dijkstra правильный ответ на позиции %d; распределите ответы по разным позициям",
-			module.Questions[0].Correct)
-	}
+	requireDistributedCorrectPositions(t, "dijkstra", module.Questions)
 }
 
 // Тест модуля greedy Блока 3 (тикет 56): набор идёт сразу после dijkstra,
@@ -2328,19 +2357,7 @@ func TestEmbeddedBankBlock3GreedyModule(t *testing.T) {
 		t.Errorf("пояснение про Дейкстру должно ссылаться на dijkstra.md: %q", dijkstra.Explanation)
 	}
 
-	// Правильные ответы не должны стоять на одной и той же позиции:
-	// иначе вариант угадывается по шаблону, не читая вопрос.
-	allSame := true
-	for _, q := range module.Questions[1:] {
-		if q.Correct != module.Questions[0].Correct {
-			allSame = false
-			break
-		}
-	}
-	if allSame {
-		t.Errorf("во всех вопросах greedy правильный ответ на позиции %d; распределите ответы по разным позициям",
-			module.Questions[0].Correct)
-	}
+	requireDistributedCorrectPositions(t, "greedy", module.Questions)
 }
 
 // Тест модуля dp-levenshtein Блока 3 (тикет 59): набор идёт сразу после
@@ -2454,19 +2471,127 @@ func TestEmbeddedBankBlock3DpLevenshteinModule(t *testing.T) {
 		}
 	}
 
-	// Правильные ответы не должны стоять на одной и той же позиции:
-	// иначе вариант угадывается по шаблону, не читая вопрос.
-	allSame := true
-	for _, q := range module.Questions[1:] {
-		if q.Correct != module.Questions[0].Correct {
-			allSame = false
-			break
+	requireDistributedCorrectPositions(t, "dp-levenshtein", module.Questions)
+}
+
+// Тест модуля tsp-complexity Блока 3 (тикет 63): набор идёт сразу после
+// dp-levenshtein, содержит ровно 8 вопросов в существующем формате и
+// покрывает темы модуля — постановку TSP и decision-версию, рост перебора
+// и Held–Karp, смысл P/NP и проверку сертификата, NP-hard против
+// NP-complete и открытый P vs NP, эвристику против приближения, nearest
+// neighbor, 2-opt и metric TSP с гарантиями MST-удвоения и Christofides.
+// Маркеры уникальны в текстах вопросов модуля.
+func TestEmbeddedBankBlock3TSPComplexityModule(t *testing.T) {
+	block3 := embeddedBlock(t, "block-3")
+	assertModulesInOrder(t, block3.Modules,
+		"graph-basics", "heap", "dijkstra", "greedy", "dp-levenshtein", "tsp-complexity")
+	dpIdx := moduleIndexByID(block3.Modules, "dp-levenshtein")
+	tspIdx := moduleIndexByID(block3.Modules, "tsp-complexity")
+	if tspIdx != dpIdx+1 {
+		t.Errorf("модуль tsp-complexity (индекс %d) должен идти сразу после dp-levenshtein (индекс %d)", tspIdx, dpIdx)
+	}
+
+	module := embeddedModule(t, "block-3", "tsp-complexity")
+	if n := len(module.Questions); n != 8 {
+		t.Fatalf("модуль tsp-complexity содержит %d вопросов, ожидали ровно 8", n)
+	}
+
+	topics := []struct {
+		name            string
+		marker          string
+		wantCorrect     string
+		wantExplanation string
+	}{
+		{"постановка и decision-версия", "оптимизационная постановка", "существует ли тур стоимостью не более K", "список городов"},
+		{"перебор и Held–Karp", "Held–Karp", "(n−1)!", "не полиномиальный алгоритм"},
+		{"P, NP и сертификат", "классу NP", "проверяется за полиномиальное время", "P ⊆ NP"},
+		{"NP-hard, NP-complete и сведение", "полиномиальное сведение", "не обязана принадлежать NP", "остаётся открытым"},
+		{"эвристика против приближения", "эвристика отличается", "явно оговорённых предпосылках", "α · OPT"},
+		{"nearest neighbor", "ближайшего соседа", "без гарантии глобальной оптимальности", "неоптимальный тур"},
+		{"2-opt и локальный оптимум", "2-opt", "локальный оптимум относительно этих переходов", "строго уменьшает стоимость"},
+		{"metric TSP, MST и Christofides", "MST", "симметричного metric TSP", "неравенству треугольника"},
+	}
+	for _, topic := range topics {
+		q := questionByMarker(t, "tsp-complexity", module.Questions, topic.marker)
+		if got := q.Options[q.Correct]; !strings.Contains(got, topic.wantCorrect) {
+			t.Errorf("%s: правильный ответ %q не содержит %q", topic.name, got, topic.wantCorrect)
+		}
+		if !strings.Contains(q.Explanation, topic.wantExplanation) {
+			t.Errorf("%s: пояснение %q не содержит %q", topic.name, q.Explanation, topic.wantExplanation)
 		}
 	}
-	if allSame {
-		t.Errorf("во всех вопросах dp-levenshtein правильный ответ на позиции %d; распределите ответы по разным позициям",
-			module.Questions[0].Correct)
+
+	// Перебор: старт фиксирован, симметрия делит число туров на два,
+	// Held–Karp точнее перебора, но остаётся экспоненциальным.
+	brute := questionByMarker(t, "tsp-complexity", module.Questions, "Held–Karp")
+	bruteCorrect := brute.Options[brute.Correct]
+	for _, want := range []string{"(n−1)!/2", "симметричного", "O(n² 2ⁿ)", "экспоненциальным"} {
+		if !strings.Contains(bruteCorrect, want) {
+			t.Errorf("ответ про перебор и Held–Karp не содержит %q: %q", want, bruteCorrect)
+		}
 	}
+
+	// Decision-TSP лежит в NP: сертификат-маршрут проверяется за
+	// полиномиальное время; NP не означает «неполиномиальные».
+	np := questionByMarker(t, "tsp-complexity", module.Questions, "классу NP")
+	npCorrect := np.Options[np.Correct]
+	for _, want := range []string{"сертификатом", "P ⊆ NP"} {
+		if !strings.Contains(npCorrect, want) {
+			t.Errorf("ответ про NP не содержит %q: %q", want, npCorrect)
+		}
+	}
+
+	// NP-полнота требует и принадлежности NP, и NP-трудности; вопрос
+	// P vs NP открыт, а полиномиальное сведение сохраняет ответы.
+	npc := questionByMarker(t, "tsp-complexity", module.Questions, "полиномиальное сведение")
+	npcCorrect := npc.Options[npc.Correct]
+	for _, want := range []string{"NP-трудна", "P = NP"} {
+		if !strings.Contains(npcCorrect, want) {
+			t.Errorf("ответ про NP-полноту не содержит %q: %q", want, npcCorrect)
+		}
+	}
+	if !strings.Contains(npc.Explanation, "сохраняет ответы") {
+		t.Errorf("пояснение про сведение должно говорить о сохранении ответов: %q", npc.Explanation)
+	}
+
+	// Гарантия приближения относится к оговорённым предпосылкам, а не
+	// к произвольному входу.
+	approx := questionByMarker(t, "tsp-complexity", module.Questions, "эвристика отличается")
+	if !strings.Contains(approx.Explanation, "оговорённого класса") {
+		t.Errorf("пояснение про приближение должно оговаривать класс входов: %q", approx.Explanation)
+	}
+
+	// Nearest neighbor может вернуть неоптимальный тур: пример A → B → C
+	// → A стоит 102 против 4 у A → C → B → A.
+	nn := questionByMarker(t, "tsp-complexity", module.Questions, "ближайшего соседа")
+	if !strings.Contains(nn.Explanation, "102") || !strings.Contains(nn.Explanation, "стоит 4") {
+		t.Errorf("пояснение про nearest neighbor должно показывать 102 против 4: %q", nn.Explanation)
+	}
+
+	// 2-opt применим к симметричному TSP; остановка даёт локальный
+	// оптимум, а не глобальный.
+	twoOpt := questionByMarker(t, "tsp-complexity", module.Questions, "2-opt")
+	twoOptCorrect := twoOpt.Options[twoOpt.Correct]
+	for _, want := range []string{"симметричного", "локальный оптимум"} {
+		if !strings.Contains(twoOptCorrect, want) {
+			t.Errorf("ответ про 2-opt не содержит %q: %q", want, twoOptCorrect)
+		}
+	}
+
+	// Metric TSP: MST-удвоение даёт 2 · OPT, Christofides — 3/2 · OPT;
+	// гарантии нельзя переносить на произвольные веса.
+	metric := questionByMarker(t, "tsp-complexity", module.Questions, "MST")
+	metricCorrect := metric.Options[metric.Correct]
+	for _, want := range []string{"неравенством треугольника", "w(MST) ≤ OPT", "2 · OPT", "3/2 · OPT"} {
+		if !strings.Contains(metricCorrect, want) {
+			t.Errorf("ответ про metric TSP не содержит %q: %q", want, metricCorrect)
+		}
+	}
+	if !strings.Contains(metric.Explanation, "нельзя переносить") {
+		t.Errorf("пояснение про metric TSP должно оговаривать область гарантии: %q", metric.Explanation)
+	}
+
+	requireAllCorrectPositions(t, "tsp-complexity", module.Questions)
 }
 
 // Регрессия тикета 39 (ревью): семантически нагруженные формулировки
