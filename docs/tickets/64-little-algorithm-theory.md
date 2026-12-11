@@ -4,7 +4,7 @@
 
 **Blocked by:** 63 (завершён предыдущий модуль TSP, P/NP и эвристик; Литтл — следующий пункт программы).
 
-**Status:** planned
+**Status:** in progress
 
 ## Acceptance Criteria
 
