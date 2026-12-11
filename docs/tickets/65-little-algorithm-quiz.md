@@ -4,7 +4,7 @@
 
 **Blocked by:** 64 (вопросы должны соответствовать завершённому и выверенному материалу `docs/algorithms/little-algorithm.md`).
 
-**Status:** planned
+**Status:** in progress
 
 ## Acceptance Criteria
 

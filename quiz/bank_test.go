@@ -2594,6 +2594,111 @@ func TestEmbeddedBankBlock3TSPComplexityModule(t *testing.T) {
 	requireAllCorrectPositions(t, "tsp-complexity", module.Questions)
 }
 
+// Тест модуля little-algorithm Блока 3 (тикет 65): набор идёт сразу после
+// tsp-complexity, содержит ровно 8 вопросов и покрывает восемь тем модуля —
+// точный branch and bound без полиномиальной гарантии, редукцию и нижнюю
+// границу, штраф нуля, ветви включения и исключения, incumbent и отсечение,
+// требование единого гамильтонова цикла с подциклами длиннее двух, а также
+// численный пример начальной нижней границы. Маркеры уникальны в текстах
+// вопросов модуля.
+func TestEmbeddedBankBlock3LittleAlgorithmModule(t *testing.T) {
+	block3 := embeddedBlock(t, "block-3")
+	assertModulesInOrder(t, block3.Modules,
+		"graph-basics", "heap", "dijkstra", "greedy", "dp-levenshtein",
+		"tsp-complexity", "little-algorithm")
+	tspIdx := moduleIndexByID(block3.Modules, "tsp-complexity")
+	littleIdx := moduleIndexByID(block3.Modules, "little-algorithm")
+	if littleIdx != tspIdx+1 {
+		t.Errorf("модуль little-algorithm (индекс %d) должен идти сразу после tsp-complexity (индекс %d)", littleIdx, tspIdx)
+	}
+
+	module := embeddedModule(t, "block-3", "little-algorithm")
+	if n := len(module.Questions); n != 8 {
+		t.Fatalf("модуль little-algorithm содержит %d вопросов, ожидали ровно 8", n)
+	}
+
+	topics := []struct {
+		name            string
+		marker          string
+		wantCorrect     string
+		wantExplanation string
+	}{
+		{"точный branch and bound", "Каким методом", "точный branch and bound", "полиномиальной гарантии нет"},
+		{"редукция и нижняя граница", "редукция матрицы", "сумма вычтенных значений", "Равенства со стоимостью тура нет"},
+		{"штраф нуля", "штраф нулевого элемента", "без столбца j", "эффективность поиска"},
+		{"включение перехода", "ветви включения", "запрещают обратный переход", "новые редукции"},
+		{"исключение перехода", "ветви исключения", "сумму новой редукции", "невыполнима"},
+		{"incumbent и отсечение", "incumbent", "верхняя граница", "LB >= incumbent"},
+		{"единый гамильтонов цикл", "обратного ребра", "единый гамильтонов цикл", "длины два"},
+		{"численный пример", "начальная редукция", "29 + 6", "39"},
+	}
+	for _, topic := range topics {
+		q := questionByMarker(t, "little-algorithm", module.Questions, topic.marker)
+		if got := q.Options[q.Correct]; !strings.Contains(got, topic.wantCorrect) {
+			t.Errorf("%s: правильный ответ %q не содержит %q", topic.name, got, topic.wantCorrect)
+		}
+		if !strings.Contains(q.Explanation, topic.wantExplanation) {
+			t.Errorf("%s: пояснение %q не содержит %q", topic.name, q.Explanation, topic.wantExplanation)
+		}
+	}
+
+	// Метод точен, но не полиномиален в худшем случае; выбор штрафа меняет
+	// только порядок поиска.
+	method := questionByMarker(t, "little-algorithm", module.Questions, "Каким методом")
+	for _, want := range []string{"не эвристика", "экспоненциальный", "порядок поиска"} {
+		if !strings.Contains(method.Explanation, want) {
+			t.Errorf("пояснение про метод не содержит %q: %q", want, method.Explanation)
+		}
+	}
+
+	// Редукция идёт в два прохода, а нижняя граница не равна стоимости
+	// найденного тура автоматически.
+	reduction := questionByMarker(t, "little-algorithm", module.Questions, "редукция матрицы")
+	for _, want := range []string{"два прохода", "не больше стоимости любого завершения"} {
+		if !strings.Contains(reduction.Explanation, want) {
+			t.Errorf("пояснение про редукцию не содержит %q: %q", want, reduction.Explanation)
+		}
+	}
+
+	// Штраф складывает альтернативные минимумы строки и столбца; выбор
+	// максимального штрафа не влияет на корректность.
+	penalty := questionByMarker(t, "little-algorithm", module.Questions, "штраф нулевого элемента")
+	for _, want := range []string{"без строки i", "не на корректность"} {
+		if !strings.Contains(penalty.Options[penalty.Correct]+penalty.Explanation, want) {
+			t.Errorf("вопрос про штраф не содержит %q: %q | %q", want, penalty.Options[penalty.Correct], penalty.Explanation)
+		}
+	}
+
+	// Исключение перехода запрещает элемент и невыполнимо, если конечных
+	// элементов в строке или столбце не осталось.
+	exclude := questionByMarker(t, "little-algorithm", module.Questions, "ветви исключения")
+	if !strings.Contains(exclude.Options[exclude.Correct], "∞") {
+		t.Errorf("ответ про исключение должен запрещать элемент через ∞: %q", exclude.Options[exclude.Correct])
+	}
+
+	// Отсечение по LB >= incumbent корректно при поиске одного тура;
+	// равенство сохраняют только при перечислении всех оптимальных туров.
+	incumbent := questionByMarker(t, "little-algorithm", module.Questions, "incumbent")
+	for _, want := range []string{"LB >= incumbent", "incumbent условно равен ∞"} {
+		if !strings.Contains(incumbent.Options[incumbent.Correct], want) {
+			t.Errorf("ответ про incumbent не содержит %q: %q", want, incumbent.Options[incumbent.Correct])
+		}
+	}
+	if !strings.Contains(incumbent.Explanation, "LB == incumbent") {
+		t.Errorf("пояснение про incumbent должно оговаривать перечисление всех туров: %q", incumbent.Explanation)
+	}
+
+	// Численный пример: 29 + 6 = 35, а 39 — граница после исключения A → B.
+	example := questionByMarker(t, "little-algorithm", module.Questions, "начальная редукция")
+	for _, want := range []string{"10 + 5 + 6 + 8 = 29", "0 + 0 + 1 + 5 = 6", "29 + 6 = 35"} {
+		if !strings.Contains(example.Explanation, want) {
+			t.Errorf("пояснение численного примера не содержит %q: %q", want, example.Explanation)
+		}
+	}
+
+	requireAllCorrectPositions(t, "little-algorithm", module.Questions)
+}
+
 // Регрессия тикета 39 (ревью): семантически нагруженные формулировки
 // вопросов модуля b-trees. Связь «k ключей — k + 1 потомок» обязана
 // оговаривать внутренний узел (у листа потомков нет), а вопрос о
