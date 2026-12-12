@@ -17,8 +17,9 @@
 
 import type { Frame } from "./types";
 
-const MIN_SPEED = 1;
-const MAX_SPEED = 16;
+/** Публичный диапазон скорости плеера; UI должен открывать его целиком. */
+export const MIN_SPEED = 1;
+export const MAX_SPEED = 16;
 /** Базовая длительность одного шага при скорости 1x. */
 const BASE_STEP_MS = 1000;
 

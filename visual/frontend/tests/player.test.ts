@@ -1,8 +1,10 @@
 // Тест шва фронта (см. docs/SPEC.md, шов фронтенда):
 // плеер — управление списком кадров: play/pause/seek/stepForward/stepBackward/setSpeed.
-// Это шов: тестируем только публичные методы и подписки, не DOM и не таймеры.
+// Это шов: тестируем публичные методы, подписки и разметку ползунка скорости,
+// не DOM-рендер кадров и не таймеры.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPlayer } from "../src/player";
+import indexHtml from "../index.html?raw";
+import { createPlayer, MAX_SPEED, MIN_SPEED } from "../src/player";
 import type { ArraySnapshot } from "../src/types";
 
 const snapshot = (over: Partial<ArraySnapshot> = {}): ArraySnapshot => ({
@@ -79,7 +81,21 @@ describe("createPlayer", () => {
     p.setSpeed(0); // нельзя — минимум 1
     expect(p.getSpeed()).toBe(1);
     p.setSpeed(99); // зажимаем сверху
-    expect(p.getSpeed()).toBeLessThanOrEqual(16);
+    expect(p.getSpeed()).toBe(MAX_SPEED);
+  });
+
+  // Контракт тикета 73: UI открывает весь публичный диапазон плеера, а не 8×.
+  it("публичный диапазон скорости — 1–16×", () => {
+    expect(MIN_SPEED).toBe(1);
+    expect(MAX_SPEED).toBe(16);
+  });
+
+  it("ползунок скорости в index.html открывает весь публичный диапазон", () => {
+    // Разметка — часть UI-контракта: max ползунка не должен отставать от
+    // публичного диапазона плеера.
+    const speedInput = indexHtml.match(/<input id="speed"[^>]*>/)?.[0] ?? "";
+    expect(speedInput).toContain(`min="${MIN_SPEED}"`);
+    expect(speedInput).toContain(`max="${MAX_SPEED}"`);
   });
 
   it("play/pause: при play кадры идут по таймеру; pause останавливает", () => {
