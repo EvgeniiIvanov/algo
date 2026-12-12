@@ -308,7 +308,8 @@ function init(): void {
   });
 
   // Ползунок открывает весь публичный диапазон плеера (тикет 73):
-  // пределы берём из player.ts, а не дублируем в разметке.
+  // в разметке заданы начальные min/max, а здесь синхронизируем их
+  // с константами player.ts, чтобы пределы UI и плеера не разошлись.
   speedEl.min = String(MIN_SPEED);
   speedEl.max = String(MAX_SPEED);
   speedEl.addEventListener("input", () => {
