@@ -186,25 +186,25 @@ func dijkstraAdjacencyList(g *graphs.WeightedGraph) [][]DijkstraAdjEntry {
 
 // dijkstraFrames — накапливает состояние между событиями и строит кадры.
 type dijkstraFrames struct {
-	directed  bool
-	start     int
-	target    int
-	vertices  []DijkstraVertexData
-	edges     []DijkstraEdgeData
-	adj       [][]DijkstraAdjEntry
-	dist      []int64
-	prev      []int
-	processed []int
-	active    int
-	edgeCheck *DijkstraEdgeCheck
-	entry     *DijkstraEntryData
-	heap      []DijkstraHeapEntry
-	path      []int
-	result    string
-	operation string
-	pushed    bool
-	step      int
-	emit      func(frame.Frame)
+	directed          bool
+	start             int
+	target            int
+	vertices          []DijkstraVertexData
+	edges             []DijkstraEdgeData
+	adj               [][]DijkstraAdjEntry
+	dist              []int64
+	prev              []int
+	processed         []int
+	active            int
+	edgeCheck         *DijkstraEdgeCheck
+	entry             *DijkstraEntryData
+	heap              []DijkstraHeapEntry
+	path              []int
+	result            string
+	operation         string
+	initialPushFramed bool
+	step              int
+	emit              func(frame.Frame)
 }
 
 // dijkstraEmitter — адаптер algorithms.Emitter[graphs.DijkstraEvent] к
@@ -230,15 +230,16 @@ func (e dijkstraEmitter) Emit(ev graphs.DijkstraEvent) {
 
 // push — запись добавлена в кучу; очередь снимка берётся из события.
 // Первая вставка запуска — стартовая пара (0, start) до проверки рёбер;
-// она объясняется как инициализация, а не как улучшение релаксацией.
+// initialPushFramed фиксирует, что она уже объяснена как инициализация, а не
+// как улучшение релаксацией.
 func (r *dijkstraFrames) push(ev graphs.DijkstraPush) {
 	r.heap = dijkstraHeapEntries(ev.Queue)
 	r.entry = &DijkstraEntryData{Distance: ev.Item.Priority, Vertex: ev.Item.Value, Stale: false}
 	r.edgeCheck = nil
 	r.operation = fmt.Sprintf("вставка (%d, %d)", ev.Item.Priority, ev.Item.Value)
 
-	if !r.pushed {
-		r.pushed = true
+	if !r.initialPushFramed {
+		r.initialPushFramed = true
 		r.frame(fmt.Sprintf(
 			"Инициализация очереди: до проверки каких-либо рёбер кладём стартовую пару (%d, %d) — расстояние до стартовой вершины равно 0. Это исходная запись, а не улучшение расстояния релаксацией.",
 			ev.Item.Priority, ev.Item.Value,

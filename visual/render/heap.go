@@ -198,36 +198,52 @@ func (r *heapFrames) compareStep(ev structures.HeapCompare) {
 		Less:  ev.Less,
 	}
 	r.swap = nil
-	switch {
-	case r.phase == HeapPhaseSiftUp:
-		// Sift up: активен поднимаемый элемент A.
-		r.active = ev.A
-	case heapParentChildCompare(ev):
-		// Sift down, ребёнок A против родителя B: активен родитель,
-		// который будет опущен обменом.
-		r.active = ev.B
-	case ev.Less:
-		// Sift down, дети: A — правый, B — левый. Less=true значит, что
-		// правый меньше и выбран как активный ребёнок.
-		r.active = ev.A
-	default:
-		// Меньшим остался левый ребёнок B.
-		r.active = ev.B
-	}
+	class := classifyHeapCompare(ev, r.phase)
+	r.active = class.active
 	r.operation = fmt.Sprintf("сравнение индексов %d и %d", ev.A, ev.B)
-	r.frame(r.compareExplanation(ev, r.phase))
+	r.frame(r.compareExplanation(ev, class))
 }
 
-// heapParentChildCompare — сравнение в sift down, где A — ребёнок, а B — его
-// родитель. Иначе это сравнение двух детей: A — правый, B — левый.
-func heapParentChildCompare(ev structures.HeapCompare) bool {
-	return ev.B == (ev.A-1)/2
+// heapCompareKind — вид сравнения в sift-фазе.
+type heapCompareKind int
+
+const (
+	heapCompareSiftUp heapCompareKind = iota
+	heapCompareParentChild
+	heapCompareChildren
+)
+
+// heapCompareClass — единая классификация сравнения: вид, исход Less и
+// активная позиция шага. Считается один раз, чтобы подсветка и пояснение не
+// определяли тип сравнения независимо.
+type heapCompareClass struct {
+	kind   heapCompareKind
+	less   bool
+	active int
 }
 
-// compareExplanation — русское пояснение сравнения по фазе и его результату.
-func (r *heapFrames) compareExplanation(ev structures.HeapCompare, phase string) string {
-	if phase == HeapPhaseSiftUp {
-		if ev.Less {
+// classifyHeapCompare — единственное место классификации сравнения по фазе и
+// позициям A/B. Sift up всегда подсвечивает A; в sift down сравнение
+// ребёнка с родителем подсвечивает родителя B; при сравнении детей активен
+// выбранный ребёнок — правый A при Less, иначе левый B.
+func classifyHeapCompare(ev structures.HeapCompare, phase string) heapCompareClass {
+	switch {
+	case phase == HeapPhaseSiftUp:
+		return heapCompareClass{kind: heapCompareSiftUp, less: ev.Less, active: ev.A}
+	case ev.B == (ev.A-1)/2:
+		return heapCompareClass{kind: heapCompareParentChild, less: ev.Less, active: ev.B}
+	case ev.Less:
+		return heapCompareClass{kind: heapCompareChildren, less: true, active: ev.A}
+	default:
+		return heapCompareClass{kind: heapCompareChildren, less: false, active: ev.B}
+	}
+}
+
+// compareExplanation — русское пояснение сравнения по классификации шага.
+func (r *heapFrames) compareExplanation(ev structures.HeapCompare, class heapCompareClass) string {
+	switch class.kind {
+	case heapCompareSiftUp:
+		if class.less {
 			return fmt.Sprintf(
 				"Сравниваем элемент (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: элемент меньше родителя — поднимаем его обменом.",
 				ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
@@ -237,12 +253,8 @@ func (r *heapFrames) compareExplanation(ev structures.HeapCompare, phase string)
 			"Сравниваем элемент (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: элемент не меньше родителя — просеивание вверх останавливается.",
 			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
 		)
-	}
-
-	// sift down: сравнение соседних детей (A — правый, B — левый) или
-	// выбранного ребёнка с родителем (B — родитель A).
-	if heapParentChildCompare(ev) {
-		if ev.Less {
+	case heapCompareParentChild:
+		if class.less {
 			return fmt.Sprintf(
 				"Сравниваем ребёнка (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: ребёнок меньше — опускаем родителя обменом.",
 				ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
@@ -252,17 +264,18 @@ func (r *heapFrames) compareExplanation(ev structures.HeapCompare, phase string)
 			"Сравниваем ребёнка (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: меньший ребёнок не меньше родителя — просеивание вниз останавливается.",
 			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
 		)
-	}
-	if ev.Less {
+	default: // heapCompareChildren
+		if class.less {
+			return fmt.Sprintf(
+				"Сравниваем детей: правый (%d, %d) на индексе %d меньше левого (%d, %d) на индексе %d — выбираем правого как меньшего.",
+				ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
+			)
+		}
 		return fmt.Sprintf(
-			"Сравниваем детей: правый (%d, %d) на индексе %d меньше левого (%d, %d) на индексе %d — выбираем правого как меньшего.",
+			"Сравниваем детей: правый (%d, %d) на индексе %d не меньше левого (%d, %d) на индексе %d — меньшим остаётся левый.",
 			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
 		)
 	}
-	return fmt.Sprintf(
-		"Сравниваем детей: правый (%d, %d) на индексе %d не меньше левого (%d, %d) на индексе %d — меньшим остаётся левый.",
-		ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
-	)
 }
 
 // swapStep — фактический обмен: массив снимка уже в состоянии после

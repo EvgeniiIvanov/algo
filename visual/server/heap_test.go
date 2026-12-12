@@ -467,10 +467,16 @@ func TestRunHeapSiftDownRightChild(t *testing.T) {
 		if raw == nil {
 			continue
 		}
-		m := raw.(map[string]any)
+		m, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("кадр шага %d: compare не объект: %#v", f.Step, raw)
+		}
 		a := heapNum(t, f, m["a"], "compare.a")
 		b := heapNum(t, f, m["b"], "compare.b")
-		less, _ := m["less"].(bool)
+		less, ok := m["less"].(bool)
+		if !ok {
+			t.Fatalf("кадр шага %d: compare.less не булев: %#v", f.Step, m["less"])
+		}
 		if a == 2 && b == 1 && less {
 			idx = i
 			break
@@ -491,11 +497,18 @@ func TestRunHeapSiftDownRightChild(t *testing.T) {
 
 	// Следующее сравнение — выбранный ребёнок с родителем: поведение
 	// прежнее, активен родитель B, который будет опущен обменом.
+	if idx+1 >= len(frames) {
+		t.Fatalf("после кадра выбора правого ребёнка (шаг %d) нет следующего кадра для сравнения с родителем", childCompare.Step)
+	}
 	parentCompare := frames[idx+1]
 	if phase := heapPhaseOf(t, parentCompare); phase != render.HeapPhaseSiftDown {
 		t.Fatalf("кадр шага %d: phase = %q, ожидается sift-down", parentCompare.Step, phase)
 	}
-	compareParent := heapData(t, parentCompare)["compare"].(map[string]any)
+	rawParent := heapData(t, parentCompare)["compare"]
+	compareParent, ok := rawParent.(map[string]any)
+	if !ok {
+		t.Fatalf("кадр шага %d: compare не объект: %#v", parentCompare.Step, rawParent)
+	}
 	if a, b := heapNum(t, parentCompare, compareParent["a"], "compare.a"), heapNum(t, parentCompare, compareParent["b"], "compare.b"); a != 2 || b != 0 {
 		t.Fatalf("кадр шага %d: compare родителя A=%d, B=%d, ожидается A=2, B=0", parentCompare.Step, a, b)
 	}
