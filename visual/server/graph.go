@@ -213,6 +213,9 @@ func parseGraphEdges(q url.Values, vertices int, directed bool) ([]graphs.Edge, 
 			return nil, fmt.Errorf("строка %d: не удалось разобрать %q как целое число: ребро — пара целых «u v»", i+1, fields[1])
 		}
 		if u < 0 || u >= vertices || v < 0 || v >= vertices {
+			if vertices == 0 {
+				return nil, fmt.Errorf("строка %d: граф без вершин — добавить ребро (%d %d) некуда; у пустого графа нет вершин", i+1, u, v)
+			}
 			return nil, fmt.Errorf("строка %d: ребро (%d %d) вне диапазона вершин 0..%d", i+1, u, v, vertices-1)
 		}
 		if len(edges) == maxGraphEdges {

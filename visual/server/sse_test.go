@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -160,7 +161,7 @@ func TestRunValidation(t *testing.T) {
 		target string
 		want   string
 	}{
-		{"неотсортированный массив", "5,1,3", "3", "отсортирован"},
+		{"неотсортированный массив", "5,1,3", "3", "элемент 1 на позиции 1 меньше предыдущего элемента 5 на позиции 0"},
 		{"мусор в values", "1,x,3", "3", "не удалось разобрать"},
 		{"мусор в target", "1,3,5", "семь", "не удалось разобрать"},
 		{"нет values", "", "3", "values обязателен"},
@@ -181,6 +182,44 @@ func TestRunValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRunBinarySearchValuesLimit — визуальный Run принимает не более 100
+// значений: 100-й элемент допустим, 101-й отклоняется до SSE. Ограничение
+// относится только к Run, а не к библиотечному алгоритму.
+func TestRunBinarySearchValuesLimit(t *testing.T) {
+	limits := func(n int) string {
+		values := make([]string, n)
+		for i := range values {
+			values[i] = strconv.Itoa(i)
+		}
+		return strings.Join(values, ",")
+	}
+
+	t.Run("100 значений принимаются", func(t *testing.T) {
+		frames := doRunSSE(t, limits(maxBinarySearchValues), "50")
+		if len(frames) == 0 {
+			t.Fatal("кадров = 0, ожидается непустой SSE-поток")
+		}
+	})
+
+	t.Run("101 значение отклоняется до SSE", func(t *testing.T) {
+		resp := doRun(t, limits(maxBinarySearchValues+1), "50")
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается 400", resp.Code)
+		}
+		if got := resp.Header().Get("Content-Type"); strings.Contains(got, "text/event-stream") {
+			t.Fatalf("отказ должен случиться до SSE, Content-Type = %q", got)
+		}
+		var got map[string]string
+		if err := json.Unmarshal(resp.Body.Bytes(), &got); err != nil {
+			t.Fatalf("тело ошибки не JSON: %v\n%s", err, resp.Body.String())
+		}
+		want := "массив слишком длинный: 101 элементов, максимум 100"
+		if !strings.Contains(got["error"], want) {
+			t.Fatalf("ошибка = %q, ожидается упоминание %q", got["error"], want)
+		}
+	})
 }
 
 // Рендерер и транспорт не должны расходиться: кадры из эндпоинта

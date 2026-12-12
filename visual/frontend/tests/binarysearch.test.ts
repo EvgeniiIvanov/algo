@@ -5,7 +5,7 @@
 // клиенте понятной ошибкой, а не HTTP 400 после запроса.
 // Граница значений — безопасное целое: за пределами rejected, не округляется.
 import { describe, expect, it } from "vitest";
-import { parseTarget, parseValues } from "../src/binarysearch";
+import { MAX_BINARY_SEARCH_VALUES, parseTarget, parseValues } from "../src/binarysearch";
 
 describe("parseValues", () => {
   it("разбирает массив из целых чисел через запятую", () => {
@@ -55,6 +55,20 @@ describe("parseValues", () => {
     // Границы формально грамматически верны: ошибка именно про диапазон,
     // а не «не целое».
     expect(() => parseValues("99999999999999999999")).toThrow(/пределами точного диапазона/);
+  });
+});
+
+describe("parseValues — лимит длины, как у серверного Run", () => {
+  const values = (n: number) => Array.from({ length: n }, (_, i) => i).join(",");
+
+  it("принимает ровно MAX_BINARY_SEARCH_VALUES значений", () => {
+    expect(parseValues(values(MAX_BINARY_SEARCH_VALUES))).toHaveLength(MAX_BINARY_SEARCH_VALUES);
+  });
+
+  it("отклоняет 101-е значение до Run", () => {
+    expect(() => parseValues(values(MAX_BINARY_SEARCH_VALUES + 1))).toThrow(
+      /массив слишком длинный: 101 элементов, максимум 100; сократите вход/,
+    );
   });
 });
 
