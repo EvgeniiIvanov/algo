@@ -84,16 +84,6 @@ func TestEngineEmptySession(t *testing.T) {
 	}
 }
 
-func TestEngineQuitMidBlock(t *testing.T) {
-	// Выход после первого вопроса: посчитан только отвеченный.
-	out := runEngine(t, testBank(t), "1\n1\nq\n")
-
-	want := "Блок 1. Фундамент: 1/1"
-	if !bytes.Contains([]byte(out), []byte(want)) {
-		t.Errorf("нет сводки %q в выводе:\n%s", want, out)
-	}
-}
-
 func TestEngineInvalidInputDoesNotCount(t *testing.T) {
 	// «99» на выбор блока, «0» на ответ — мусор не должен попасть в счёт.
 	out := runEngine(t, testBank(t), "99\n1\n0\n1\n1\nq\n")

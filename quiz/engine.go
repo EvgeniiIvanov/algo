@@ -84,7 +84,6 @@ func chooseBlock(c *console, bank *Bank) (*Block, bool) {
 			return nil, false
 		}
 		if isQuit(line) {
-			c.quit = true
 			return nil, false
 		}
 		n, err := strconv.Atoi(line)
