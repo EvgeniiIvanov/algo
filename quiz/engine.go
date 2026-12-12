@@ -13,8 +13,10 @@ import (
 // ответа → в конце сводка по каждому затронутому блоку. «q» в любой
 // момент — выход (текущий блок считается пройденным до места выхода).
 // Повторный проход блока пересчитывает его счёт заново, а не копит
-// поверх прошлого. Ввод и вывод подменяемы, поэтому движок тестируется
-// со скриптованным вводом; история попыток не хранится.
+// поверх прошлого. Штатный конец ввода завершает сессию так же, как «q»;
+// ошибка чтения, отличная от EOF, возвращается из Run. Ввод и вывод
+// подменяемы, поэтому движок тестируется со скриптованным вводом;
+// история попыток не хранится.
 func Run(in io.Reader, out io.Writer, bank *Bank) error {
 	if err := bank.Validate(); err != nil {
 		return fmt.Errorf("quiz: банк вопросов не прошёл валидацию: %w", err)
@@ -24,12 +26,18 @@ func Run(in io.Reader, out io.Writer, bank *Bank) error {
 	c.println("Квиз по алгоритмам. «q» — выйти.")
 
 	s := &session{c: c, blocks: map[string]*blockResult{}}
-	for {
+	for c.err == nil {
 		blk, ok := chooseBlock(c, bank)
 		if !ok {
 			break // выход или конец ввода
 		}
 		s.runBlock(blk)
+		if c.quit {
+			break // «q» на вопросе завершает сессию без возврата в меню
+		}
+	}
+	if c.err != nil {
+		return fmt.Errorf("quiz: ошибка чтения ввода: %w", c.err)
 	}
 	s.printSummary()
 	return nil
@@ -37,8 +45,10 @@ func Run(in io.Reader, out io.Writer, bank *Bank) error {
 
 // console — ввод/вывод движка в одном месте: сканер ввода + writer вывода.
 type console struct {
-	in  *bufio.Scanner
-	out io.Writer
+	in   *bufio.Scanner
+	out  io.Writer
+	quit bool  // пользователь ввёл «q» — сессия завершается
+	err  error // ошибка чтения, отличная от EOF
 }
 
 // Печатаем в stdout CLI: ошибки записи в терминал намеренно игнорируем.
@@ -46,9 +56,14 @@ func (c *console) printf(format string, args ...any) { _, _ = fmt.Fprintf(c.out,
 func (c *console) println(args ...any)               { _, _ = fmt.Fprintln(c.out, args...) }
 
 // line читает одну строку ввода без завершающих пробелов;
-// ok=false — ввод закончился (EOF).
+// ok=false — ввод закончился (EOF) или чтение завершилось ошибкой.
+// Штатный EOF ошибкой не считается, не-EOF ошибка Scanner сохраняется
+// в c.err и возвращается из Run.
 func (c *console) line() (string, bool) {
 	if !c.in.Scan() {
+		if err := c.in.Err(); err != nil {
+			c.err = err
+		}
 		return "", false
 	}
 	return strings.TrimSpace(c.in.Text()), true
@@ -88,6 +103,7 @@ func askAnswer(c *console) (int, bool) {
 			return 0, false
 		}
 		if isQuit(line) {
+			c.quit = true
 			return 0, false
 		}
 		n, err := strconv.Atoi(line)

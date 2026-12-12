@@ -96,6 +96,28 @@ func TestValidateRejectsModuleWithoutID(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsModuleWithoutTitle(t *testing.T) {
+	for _, title := range []string{"", "   "} {
+		bank := &Bank{Blocks: []Block{{
+			ID:    "b1",
+			Title: "Блок",
+			Modules: []Module{{
+				ID:    "m1",
+				Title: title,
+				Questions: []Question{{
+					Text:        "q?",
+					Options:     []string{"a", "b", "c", "d"},
+					Correct:     0,
+					Explanation: "потому что",
+				}},
+			}},
+		}}}
+		if err := bank.Validate(); err == nil {
+			t.Errorf("Title=%q: ожидали ошибку для модуля без названия", title)
+		}
+	}
+}
+
 func TestValidateRejectsDuplicateBlock(t *testing.T) {
 	b := Block{ID: "b1", Title: "Блок", Modules: []Module{{
 		ID:    "m1",

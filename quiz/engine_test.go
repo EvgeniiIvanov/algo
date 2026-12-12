@@ -2,6 +2,7 @@ package quiz
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 )
 
@@ -83,16 +84,6 @@ func TestEngineEmptySession(t *testing.T) {
 	}
 }
 
-func TestEngineQuitMidBlock(t *testing.T) {
-	// Выход после первого вопроса: посчитан только отвеченный.
-	out := runEngine(t, testBank(t), "1\n1\nq\n")
-
-	want := "Блок 1. Фундамент: 1/1"
-	if !bytes.Contains([]byte(out), []byte(want)) {
-		t.Errorf("нет сводки %q в выводе:\n%s", want, out)
-	}
-}
-
 func TestEngineInvalidInputDoesNotCount(t *testing.T) {
 	// «99» на выбор блока, «0» на ответ — мусор не должен попасть в счёт.
 	out := runEngine(t, testBank(t), "99\n1\n0\n1\n1\nq\n")
@@ -126,10 +117,51 @@ func TestEngineReplayResetsCounters(t *testing.T) {
 }
 
 func TestEngineQuitWhileAsking(t *testing.T) {
-	// Выход на вопросе бинарного поиска (q вместо ответа): учтён неотвеченный.
-	out := runEngine(t, testBank(t), "1\n1\nq\nq\n")
+	// Один «q» на вопросе бинарного поиска завершает весь квиз: сводка
+	// печатается сразу, без возврата в меню выбора блока. Меню за сессию
+	// показывается ровно один раз — в начале.
+	out := runEngine(t, testBank(t), "1\n1\nq\n")
 
 	want := "Блок 1. Фундамент: 1/1\n  Big O: 1/1\n  Бинарный поиск: 0/0"
+	if !bytes.Contains([]byte(out), []byte(want)) {
+		t.Errorf("нет сводки %q в выводе:\n%s", want, out)
+	}
+	if got := bytes.Count([]byte(out), []byte("Блоки программы:")); got != 1 {
+		t.Errorf("меню блоков показано %d раз, ожидали один:\n%s", got, out)
+	}
+}
+
+// failingReader отдаёт данные, а затем — заданную ошибку вместо EOF.
+type failingReader struct {
+	data []byte
+	err  error
+}
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if len(r.data) > 0 {
+		n := copy(p, r.data)
+		r.data = r.data[n:]
+		return n, nil
+	}
+	return 0, r.err
+}
+
+func TestEngineReadErrorPropagates(t *testing.T) {
+	// Ошибка чтения после выбора блока обязана вернуться из Run,
+	// а не выглядеть штатным концом ввода.
+	readErr := errors.New("сбой чтения")
+	var out bytes.Buffer
+	err := Run(&failingReader{data: []byte("1\n"), err: readErr}, &out, testBank(t))
+	if !errors.Is(err, readErr) {
+		t.Fatalf("Run: ожидали ошибку чтения %v, получили %v\nвывод:\n%s", readErr, err, out.String())
+	}
+}
+
+func TestEngineEOFEndsSession(t *testing.T) {
+	// Штатный конечный ввод (без «q») — нормальное завершение со сводкой.
+	out := runEngine(t, testBank(t), "1\n1\n1\n")
+
+	want := "Блок 1. Фундамент: 2/2"
 	if !bytes.Contains([]byte(out), []byte(want)) {
 		t.Errorf("нет сводки %q в выводе:\n%s", want, out)
 	}
