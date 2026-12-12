@@ -79,7 +79,7 @@ Frontend-шаги внутри `make` выполняются в `visual/frontend
 - [PLAN.md](PLAN.md) — цели, принятые решения, учебная программа
 - [PROGRESS.md](PROGRESS.md) — чек-лист завершения модулей
 - [GLOSSARY.md](GLOSSARY.md) — канонический словарь терминов проекта
-- [docs/SPEC.md](docs/SPEC.md) — требования активного учебного модуля
+- [docs/SPEC.md](docs/SPEC.md) — требования проекта и спецификации учебных модулей
 - [docs/WORKFLOWS.md](docs/WORKFLOWS.md) — сценарии процессов (спека → тикеты → реализация → ревью)
 - [docs/adr/](docs/adr/) — архитектурные решения
 - [docs/algorithms/](docs/algorithms/) — документация реализованных алгоритмов и структур (индекс)
