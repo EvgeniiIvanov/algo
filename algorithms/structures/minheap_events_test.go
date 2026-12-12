@@ -26,15 +26,15 @@ func TestHeapPushEvents(t *testing.T) {
 		structures.HeapPush{Index: 0, Item: p1},
 		structures.HeapPush{Index: 1, Item: p9},
 		structures.HeapSiftUp{Index: 1},
-		structures.HeapCompare{A: 1, B: 0, ItemA: p9, ItemB: p1, Less: false},
+		structures.HeapCompare{Kind: structures.HeapCompareSiftUp, A: 1, B: 0, ItemA: p9, ItemB: p1, Less: false},
 		structures.HeapPush{Index: 2, Item: p2},
 		structures.HeapSiftUp{Index: 2},
-		structures.HeapCompare{A: 2, B: 0, ItemA: p2, ItemB: p1, Less: false},
+		structures.HeapCompare{Kind: structures.HeapCompareSiftUp, A: 2, B: 0, ItemA: p2, ItemB: p1, Less: false},
 		structures.HeapPush{Index: 3, Item: p3},
 		structures.HeapSiftUp{Index: 3},
-		structures.HeapCompare{A: 3, B: 1, ItemA: p3, ItemB: p9, Less: true},
+		structures.HeapCompare{Kind: structures.HeapCompareSiftUp, A: 3, B: 1, ItemA: p3, ItemB: p9, Less: true},
 		structures.HeapSwap{A: 3, B: 1, ItemA: p3, ItemB: p9},
-		structures.HeapCompare{A: 1, B: 0, ItemA: p3, ItemB: p1, Less: false},
+		structures.HeapCompare{Kind: structures.HeapCompareSiftUp, A: 1, B: 0, ItemA: p3, ItemB: p1, Less: false},
 	}
 
 	h := structures.NewMinHeap()
@@ -60,7 +60,7 @@ func TestHeapPushTieBreakEvents(t *testing.T) {
 		structures.HeapPush{Index: 0, Item: hi},
 		structures.HeapPush{Index: 1, Item: lo},
 		structures.HeapSiftUp{Index: 1},
-		structures.HeapCompare{A: 1, B: 0, ItemA: lo, ItemB: hi, Less: true},
+		structures.HeapCompare{Kind: structures.HeapCompareSiftUp, A: 1, B: 0, ItemA: lo, ItemB: hi, Less: true},
 		structures.HeapSwap{A: 1, B: 0, ItemA: lo, ItemB: hi},
 	}
 
@@ -96,12 +96,12 @@ func TestHeapPopEvents(t *testing.T) {
 	want := []structures.HeapEvent{
 		structures.HeapPop{Item: p1, Last: p9, NewLen: 3},
 		structures.HeapSiftDown{Index: 0},
-		structures.HeapCompare{A: 2, B: 1, ItemA: p2, ItemB: p3, Less: true},
-		structures.HeapCompare{A: 2, B: 0, ItemA: p2, ItemB: p9, Less: true},
+		structures.HeapCompare{Kind: structures.HeapCompareChildren, A: 2, B: 1, ItemA: p2, ItemB: p3, Less: true},
+		structures.HeapCompare{Kind: structures.HeapCompareChosenChildParent, A: 2, B: 0, ItemA: p2, ItemB: p9, Less: true},
 		structures.HeapSwap{A: 2, B: 0, ItemA: p2, ItemB: p9},
 		structures.HeapPop{Item: p2, Last: p9, NewLen: 2},
 		structures.HeapSiftDown{Index: 0},
-		structures.HeapCompare{A: 1, B: 0, ItemA: p3, ItemB: p9, Less: true},
+		structures.HeapCompare{Kind: structures.HeapCompareChosenChildParent, A: 1, B: 0, ItemA: p3, ItemB: p9, Less: true},
 		structures.HeapSwap{A: 1, B: 0, ItemA: p3, ItemB: p9},
 		structures.HeapPop{Item: p3, Last: p9, NewLen: 1},
 		structures.HeapPop{Item: p9, NewLen: 0},

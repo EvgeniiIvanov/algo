@@ -198,65 +198,61 @@ func (r *heapFrames) compareStep(ev structures.HeapCompare) {
 		Less:  ev.Less,
 	}
 	r.swap = nil
-	class := classifyHeapCompare(ev, r.phase)
+	class := classifyHeapCompare(ev)
 	r.active = class.active
 	r.operation = fmt.Sprintf("сравнение индексов %d и %d", ev.A, ev.B)
 	r.frame(r.compareExplanation(ev, class))
 }
 
-// heapCompareKind — вид сравнения в sift-фазе.
-type heapCompareKind int
-
-const (
-	heapCompareSiftUp heapCompareKind = iota
-	heapCompareParentChild
-	heapCompareChildren
-)
-
 // heapCompareClass — единая классификация сравнения: вид, исход Less и
 // активная позиция шага. Считается один раз, чтобы подсветка и пояснение не
-// определяли тип сравнения независимо.
+// определяли роли независимо.
 type heapCompareClass struct {
-	kind   heapCompareKind
+	kind   structures.HeapCompareKind
 	less   bool
 	active int
 }
 
-// classifyHeapCompare — единственное место классификации сравнения по фазе и
-// позициям A/B. Sift up всегда подсвечивает A; в sift down сравнение
-// ребёнка с родителем подсвечивает родителя B; при сравнении детей активен
-// выбранный ребёнок — правый A при Less, иначе левый B.
-func classifyHeapCompare(ev structures.HeapCompare, phase string) heapCompareClass {
-	switch {
-	case phase == HeapPhaseSiftUp:
-		return heapCompareClass{kind: heapCompareSiftUp, less: ev.Less, active: ev.A}
-	case ev.B == (ev.A-1)/2:
-		return heapCompareClass{kind: heapCompareParentChild, less: ev.Less, active: ev.B}
-	case ev.Less:
-		return heapCompareClass{kind: heapCompareChildren, less: true, active: ev.A}
-	default:
-		return heapCompareClass{kind: heapCompareChildren, less: false, active: ev.B}
+// classifyHeapCompare — единственное место выбора активной позиции по
+// семантическому виду сравнения из события. Sift up всегда подсвечивает A;
+// сравнение выбранного ребёнка с родителем — родителя B; при сравнении
+// детей активен выбранный ребёнок — правый A при Less, иначе левый B.
+func classifyHeapCompare(ev structures.HeapCompare) heapCompareClass {
+	switch ev.Kind {
+	case structures.HeapCompareChosenChildParent:
+		return heapCompareClass{kind: ev.Kind, less: ev.Less, active: ev.B}
+	case structures.HeapCompareChildren:
+		active := ev.B
+		if ev.Less {
+			active = ev.A
+		}
+		return heapCompareClass{kind: ev.Kind, less: ev.Less, active: active}
+	default: // structures.HeapCompareSiftUp
+		return heapCompareClass{kind: ev.Kind, less: ev.Less, active: ev.A}
 	}
+}
+
+// compareWithParentPrefix — общий формат сравнения элемента кучи с
+// родителем; role — название первого операнда («элемент» / «ребёнка»).
+func compareWithParentPrefix(role string, ev structures.HeapCompare) string {
+	return fmt.Sprintf(
+		"Сравниваем %s (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: ",
+		role, ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
+	)
 }
 
 // comparePrefix — общий форматируемый префикс описания сравнения: какие
 // позиции и значения сравниваются. Концовка текста зависит от классификации.
-func (r *heapFrames) comparePrefix(ev structures.HeapCompare, kind heapCompareKind) string {
+func (r *heapFrames) comparePrefix(ev structures.HeapCompare, kind structures.HeapCompareKind) string {
 	switch kind {
-	case heapCompareParentChild:
-		return fmt.Sprintf(
-			"Сравниваем ребёнка (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: ",
-			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
-		)
-	case heapCompareChildren:
+	case structures.HeapCompareSiftUp:
+		return compareWithParentPrefix("элемент", ev)
+	case structures.HeapCompareChosenChildParent:
+		return compareWithParentPrefix("ребёнка", ev)
+	default: // structures.HeapCompareChildren
 		return fmt.Sprintf(
 			"Сравниваем детей: правый (%d, %d) на индексе %d ",
 			ev.ItemA.Priority, ev.ItemA.Value, ev.A,
-		)
-	default: // heapCompareSiftUp
-		return fmt.Sprintf(
-			"Сравниваем элемент (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: ",
-			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
 		)
 	}
 }
@@ -265,17 +261,17 @@ func (r *heapFrames) comparePrefix(ev structures.HeapCompare, kind heapCompareKi
 func (r *heapFrames) compareExplanation(ev structures.HeapCompare, class heapCompareClass) string {
 	prefix := r.comparePrefix(ev, class.kind)
 	switch class.kind {
-	case heapCompareSiftUp:
+	case structures.HeapCompareSiftUp:
 		if class.less {
 			return prefix + "элемент меньше родителя — поднимаем его обменом."
 		}
 		return prefix + "элемент не меньше родителя — просеивание вверх останавливается."
-	case heapCompareParentChild:
+	case structures.HeapCompareChosenChildParent:
 		if class.less {
 			return prefix + "ребёнок меньше — опускаем родителя обменом."
 		}
 		return prefix + "меньший ребёнок не меньше родителя — просеивание вниз останавливается."
-	default: // heapCompareChildren
+	default: // structures.HeapCompareChildren
 		if class.less {
 			return prefix + fmt.Sprintf(
 				"меньше левого (%d, %d) на индексе %d — выбираем правого как меньшего.",

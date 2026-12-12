@@ -229,16 +229,17 @@ func (e dijkstraEmitter) Emit(ev graphs.DijkstraEvent) {
 }
 
 // push — запись добавлена в кучу; очередь снимка берётся из события.
-// Первая вставка запуска — стартовая пара (0, start) до проверки рёбер;
-// initialPushFramed фиксирует, что она уже объяснена как инициализация, а не
-// как улучшение релаксацией.
+// Стартовая пара (0, start) — единственная вставка до проверки рёбер;
+// initialPushFramed фиксирует, что она уже объяснена как инициализация.
+// Специальное пояснение включается только при совпадении содержимого пары со
+// стартом, поэтому любая другая вставка объясняется как обычная.
 func (r *dijkstraFrames) push(ev graphs.DijkstraPush) {
 	r.heap = dijkstraHeapEntries(ev.Queue)
 	r.entry = &DijkstraEntryData{Distance: ev.Item.Priority, Vertex: ev.Item.Value, Stale: false}
 	r.edgeCheck = nil
 	r.operation = fmt.Sprintf("вставка (%d, %d)", ev.Item.Priority, ev.Item.Value)
 
-	if !r.initialPushFramed {
+	if !r.initialPushFramed && ev.Item.Priority == 0 && ev.Item.Value == r.start {
 		r.initialPushFramed = true
 		r.frame(fmt.Sprintf(
 			"Инициализация очереди: до проверки каких-либо рёбер кладём стартовую пару (%d, %d) — расстояние до стартовой вершины равно 0. Это исходная запись, а не улучшение расстояния релаксацией.",

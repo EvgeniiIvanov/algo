@@ -107,7 +107,7 @@ func (h *MinHeap) siftUp(i int, em algorithms.Emitter[HeapEvent]) {
 		parent := (i - 1) / 2
 		child, par := h.data[i], h.data[parent]
 		l := less(child, par)
-		emitHeap(em, HeapCompare{A: i, B: parent, ItemA: child, ItemB: par, Less: l})
+		emitHeap(em, HeapCompare{Kind: HeapCompareSiftUp, A: i, B: parent, ItemA: child, ItemB: par, Less: l})
 		if !l {
 			break
 		}
@@ -135,14 +135,14 @@ func (h *MinHeap) siftDown(i int, em algorithms.Emitter[HeapEvent]) {
 		right := left + 1
 		if right < n {
 			rl := less(h.data[right], h.data[left])
-			emitHeap(em, HeapCompare{A: right, B: left, ItemA: h.data[right], ItemB: h.data[left], Less: rl})
+			emitHeap(em, HeapCompare{Kind: HeapCompareChildren, A: right, B: left, ItemA: h.data[right], ItemB: h.data[left], Less: rl})
 			if rl {
 				smallest = right
 			}
 		}
 		child, par := h.data[smallest], h.data[i]
 		l := less(child, par)
-		emitHeap(em, HeapCompare{A: smallest, B: i, ItemA: child, ItemB: par, Less: l})
+		emitHeap(em, HeapCompare{Kind: HeapCompareChosenChildParent, A: smallest, B: i, ItemA: child, ItemB: par, Less: l})
 		if !l {
 			break
 		}
