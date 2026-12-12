@@ -232,17 +232,25 @@ func (e dijkstraEmitter) Emit(ev graphs.DijkstraEvent) {
 // Стартовая пара (0, start) — единственная вставка до проверки рёбер;
 // initialPushFramed фиксирует, что она уже объяснена как инициализация.
 // Специальное пояснение включается только при совпадении содержимого пары со
-// стартом, поэтому любая другая вставка объясняется как обычная.
+// стартом; вставка до неё объясняется нейтрально и не выдаёт себя за
+// инициализацию или релаксацию.
 func (r *dijkstraFrames) push(ev graphs.DijkstraPush) {
 	r.heap = dijkstraHeapEntries(ev.Queue)
 	r.entry = &DijkstraEntryData{Distance: ev.Item.Priority, Vertex: ev.Item.Value, Stale: false}
 	r.edgeCheck = nil
 	r.operation = fmt.Sprintf("вставка (%d, %d)", ev.Item.Priority, ev.Item.Value)
 
-	if !r.initialPushFramed && ev.Item.Priority == 0 && ev.Item.Value == r.start {
-		r.initialPushFramed = true
+	if !r.initialPushFramed {
+		if ev.Item.Priority == 0 && ev.Item.Value == r.start {
+			r.initialPushFramed = true
+			r.frame(fmt.Sprintf(
+				"Инициализация очереди: до проверки каких-либо рёбер кладём стартовую пару (%d, %d) — расстояние до стартовой вершины равно 0. Это исходная запись, а не улучшение расстояния релаксацией.",
+				ev.Item.Priority, ev.Item.Value,
+			))
+			return
+		}
 		r.frame(fmt.Sprintf(
-			"Инициализация очереди: до проверки каких-либо рёбер кладём стартовую пару (%d, %d) — расстояние до стартовой вершины равно 0. Это исходная запись, а не улучшение расстояния релаксацией.",
+			"Добавляем в кучу запись (%d, %d). Стартовая пара ещё не обработана, поэтому это обычная вставка — не инициализация и не улучшение расстояния.",
 			ev.Item.Priority, ev.Item.Value,
 		))
 		return
