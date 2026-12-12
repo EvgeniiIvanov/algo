@@ -95,6 +95,13 @@ type LevenshteinSnapshot struct {
 // (базовая ячейка, внутренняя ячейка, переход backtracking) и итоговый кадр.
 // Ошибка библиотеки (невалидный UTF-8) возвращается до первого кадра.
 func LevenshteinRun(source, target string, emit func(frame.Frame)) error {
+	// Валидируем вход до исходного кадра: прямой пользователь функции не
+	// должен получить кадр и ошибку одновременно. Проверка совпадает с
+	// библиотечной (dp.ErrInvalidUTF8), но выполняется раньше эмиссии.
+	if !utf8.ValidString(source) || !utf8.ValidString(target) {
+		return dp.ErrInvalidUTF8
+	}
+
 	src, tgt := []rune(source), []rune(target)
 
 	r := &levenshteinFrames{

@@ -6,6 +6,8 @@
 //   createPlayer(frames) → объект с методами play/pause/stepForward/stepBackward/
 //   seek/setSpeed/getSpeed/currentFrame/currentIndex/isPlaying/subscribe/
 //   load/append/framesCount.
+//   attachPlaybackView(player, view) → подписка UI на кадры: ошибка рендера
+//   кадра останавливает воспроизведение и уходит в view.onError.
 //
 // Два способа получить кадры:
 //   load(frames)  — заменить весь список и сбросить позицию к нулю (новый запуск Run).
@@ -39,6 +41,46 @@ export interface Player {
   /** Добавить кадры в хвост, не трогая позицию и play. Использовать при поступлении кадров из SSE. */
   append(frames: Frame[]): void;
   subscribe(listener: (frame: Frame) => void): () => void;
+}
+
+/**
+ * PlaybackView — UI-подписчик на кадры плеера. render вызывается на каждый
+ * notify и сообщает, поддержан ли кадр; onError получает понятный текст
+ * ошибки рендера, уже после остановки воспроизведения.
+ */
+export interface PlaybackView {
+  /** Отрисовать кадр; true — кадр поддержан рендерером. */
+  render(frame: Frame): boolean;
+  /** Кадр успешно отрисован. */
+  onRendered(frame: Frame): void;
+  /** Ошибка рендера: показать пользователю сообщение. */
+  onError(message: string): void;
+}
+
+/**
+ * attachPlaybackView — связать плеер с UI-рендерером. Исключение рендера
+ * кадра не выходит из notify/таймера плеера: воспроизведение
+ * останавливается, а onError получает готовое сообщение для UI. Возвращает
+ * функцию отписки.
+ */
+export function attachPlaybackView(player: Player, view: PlaybackView): () => void {
+  return player.subscribe((frame) => {
+    let ok: boolean;
+    try {
+      ok = view.render(frame);
+    } catch (err) {
+      player.pause();
+      view.onError(playbackErrorMessage(err));
+      return;
+    }
+    if (ok) view.onRendered(frame);
+  });
+}
+
+/** playbackErrorMessage — понятный пользователю текст ошибки рендера кадра. */
+function playbackErrorMessage(err: unknown): string {
+  const detail = err instanceof Error ? err.message : String(err);
+  return `Ошибка отображения кадра: ${detail}`;
 }
 
 export function createPlayer(initial: Frame[]): Player {
@@ -88,9 +130,12 @@ export function createPlayer(initial: Frame[]): Player {
       index++;
       notify();
       if (playing && index < frames.length - 1) scheduleNext();
-      else {
+      else if (playing) {
+        // Дошли до последнего кадра и никто не остановил playback из notify:
+        // сообщаем UI о переходе в паузу. Если подписчик уже остановил плеер
+        // сам (например, ошибка рендера кадра), повторный notify не нужен.
         playing = false;
-        notify(); // финальный кадр уже отправлен выше; здесь сигнал UI о паузе
+        notify();
       }
     }, stepIntervalMs());
   };
