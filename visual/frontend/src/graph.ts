@@ -83,6 +83,11 @@ export function parseGraphEdgesInput(raw: string, vertices: number, directed: bo
     const u = parseGraphInt(fields[0], "edges");
     const v = parseGraphInt(fields[1], "edges");
     if (u < 0 || u >= vertices || v < 0 || v >= vertices) {
+      if (vertices === 0) {
+        throw new Error(
+          `строка ${lineNo}: граф без вершин — добавить ребро (${u} ${v}) некуда; у пустого графа нет вершин`,
+        );
+      }
       throw new Error(`строка ${lineNo}: ребро (${u} ${v}) вне диапазона вершин 0..${vertices - 1}`);
     }
     if (edges.length === MAX_GRAPH_EDGES) {

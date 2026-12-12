@@ -15,6 +15,12 @@ import (
 	"github.com/EvgeniiIvanov/algo/visual/render"
 )
 
+// Ограничение входа Run бинарного поиска: каждый кадр копирует и
+// сериализует полный массив, поэтому длина входа ограничена так же, как
+// у визуализации сортировок. Это safety bound одного визуального Run —
+// библиотечный search.BinarySearch лимитов не имеет.
+const maxBinarySearchValues = 100
+
 // NewMux — маршруты визуализатора.
 func NewMux() *http.ServeMux {
 	mux := http.NewServeMux()
@@ -123,6 +129,9 @@ func parseRunInput(r *http.Request) ([]int, int, error) {
 		}
 		values = append(values, v)
 	}
+	if len(values) > maxBinarySearchValues {
+		return nil, 0, fmt.Errorf("массив слишком длинный: %d элементов, максимум %d; сократите вход", len(values), maxBinarySearchValues)
+	}
 
 	rawTarget := r.URL.Query().Get("target")
 	if strings.TrimSpace(rawTarget) == "" {
@@ -137,10 +146,12 @@ func parseRunInput(r *http.Request) ([]int, int, error) {
 }
 
 // checkSorted проверяет предусловие бинарного поиска — массив по возрастанию.
+// Нарушение описывается точной парой «текущий элемент меньше предыдущего»:
+// значения и индексы называются в том же порядке, в каком они сравниваются.
 func checkSorted(values []int) error {
 	for i := 1; i < len(values); i++ {
 		if values[i] < values[i-1] {
-			return fmt.Errorf("массив должен быть отсортирован по возрастанию: элемент %d на позиции %d больше элемента %d на позиции %d",
+			return fmt.Errorf("массив должен быть отсортирован по возрастанию: элемент %d на позиции %d меньше предыдущего элемента %d на позиции %d",
 				values[i], i, values[i-1], i-1)
 		}
 	}

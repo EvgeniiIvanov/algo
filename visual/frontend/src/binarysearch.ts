@@ -10,6 +10,11 @@
 
 import { parseDecimalInteger } from "./decimalInteger";
 
+/** Лимит длины входа бинарного поиска — как на сервере
+ * (visual/server/server.go, maxBinarySearchValues): safety bound одного
+ * визуального Run, а не ограничение библиотечного алгоритма. */
+export const MAX_BINARY_SEARCH_VALUES = 100;
+
 /**
  * Разобрать одно целое по общей грамматике decimalInteger.ts
  * (Go strconv.Atoi в пределах безопасного целого) и бросить Error
@@ -34,13 +39,21 @@ export function parseBinaryInt(raw: string, fieldHint: string): number {
  * Разобрать values — целые числа через запятую. Пустой ввод и пустой
  * компонент между запятыми — ошибки: сервер их тоже отвергнет.
  * Пробелы вокруг числа допускаются, как на сервере (TrimSpace).
+ * Длина массива ограничена MAX_BINARY_SEARCH_VALUES; 101-й элемент —
+ * ошибка до Run, зеркально серверному лимиту.
  */
 export function parseValues(raw: string): number[] {
   const parts = raw.split(",").map((p) => p.trim());
   if (parts.length === 1 && parts[0] === "") {
     throw new Error("введите массив — целые числа через запятую");
   }
-  return parts.map((p) => parseBinaryInt(p, "values — целые числа через запятую"));
+  const values = parts.map((p) => parseBinaryInt(p, "values — целые числа через запятую"));
+  if (values.length > MAX_BINARY_SEARCH_VALUES) {
+    throw new Error(
+      `массив слишком длинный: ${values.length} элементов, максимум ${MAX_BINARY_SEARCH_VALUES}; сократите вход`,
+    );
+  }
+  return values;
 }
 
 /**

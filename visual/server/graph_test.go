@@ -1134,6 +1134,15 @@ func TestRunGraphValidation(t *testing.T) {
 		params.Add("edges", "0 1")
 		assertRejectedBeforeSSE(t, doRunGraph(t, params), "задан 2 раз")
 	})
+	// AC тикета 69: ребро на графе без вершин — отдельная ошибка о пустом
+	// графе, а не бессмысленный диапазон 0..-1.
+	t.Run("ребро на пустом графе", func(t *testing.T) {
+		params := graphParams(map[string]string{"vertices": "0", "edges": "0 1"})
+		got := assertRejectedBeforeSSE(t, doRunGraph(t, params), "граф без вершин")
+		if strings.Contains(got["error"], "0..-1") {
+			t.Fatalf("ошибка для пустого графа показывает диапазон 0..-1: %q", got["error"])
+		}
+	})
 }
 
 // TestRunGraphCyclesDirectedSSE — directed-цикл: свидетель — обратное ребро
