@@ -64,7 +64,9 @@ describe("attachPlaybackView", () => {
     expect(player.isPlaying()).toBe(false);
     expect(player.currentIndex()).toBe(1);
     expect(onRendered).not.toHaveBeenCalled();
-    // Текст для UI собирает helper: пользователь видит не только ошибку, но и её причину.
+    // Один повреждённый кадр — ровно одна ошибка: после pause от подписчика
+    // плеер не уведомляет UI повторно тем же кадром.
+    expect(onError).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenLastCalledWith(
       "Ошибка отображения кадра: снимок массива: поле values должно быть массивом",
     );

@@ -130,9 +130,12 @@ export function createPlayer(initial: Frame[]): Player {
       index++;
       notify();
       if (playing && index < frames.length - 1) scheduleNext();
-      else {
+      else if (playing) {
+        // Дошли до последнего кадра и никто не остановил playback из notify:
+        // сообщаем UI о переходе в паузу. Если подписчик уже остановил плеер
+        // сам (например, ошибка рендера кадра), повторный notify не нужен.
         playing = false;
-        notify(); // финальный кадр уже отправлен выше; здесь сигнал UI о паузе
+        notify();
       }
     }, stepIntervalMs());
   };
