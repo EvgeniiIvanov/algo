@@ -179,8 +179,17 @@ function init(): void {
   };
 
   const render = (frame: Frame): void => {
-    if (renderFrame(frame, explanationEl, arrayEl)) {
-      playerEl.hidden = false;
+    try {
+      if (renderFrame(frame, explanationEl, arrayEl)) {
+        playerEl.hidden = false;
+        updatePlayerControls();
+      }
+    } catch (err) {
+      // Повреждённый кадр (дрейф версий backend/frontend) не должен выходить
+      // исключением из таймера плеера: останавливаем воспроизведение и
+      // показываем понятную ошибку вместо немого зависания.
+      player.pause();
+      explanationEl.textContent = `Ошибка отображения кадра: ${(err as Error).message}`;
       updatePlayerControls();
     }
   };
