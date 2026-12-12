@@ -239,41 +239,52 @@ func classifyHeapCompare(ev structures.HeapCompare, phase string) heapCompareCla
 	}
 }
 
+// comparePrefix — общий форматируемый префикс описания сравнения: какие
+// позиции и значения сравниваются. Концовка текста зависит от классификации.
+func (r *heapFrames) comparePrefix(ev structures.HeapCompare, kind heapCompareKind) string {
+	switch kind {
+	case heapCompareParentChild:
+		return fmt.Sprintf(
+			"Сравниваем ребёнка (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: ",
+			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
+		)
+	case heapCompareChildren:
+		return fmt.Sprintf(
+			"Сравниваем детей: правый (%d, %d) на индексе %d ",
+			ev.ItemA.Priority, ev.ItemA.Value, ev.A,
+		)
+	default: // heapCompareSiftUp
+		return fmt.Sprintf(
+			"Сравниваем элемент (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: ",
+			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
+		)
+	}
+}
+
 // compareExplanation — русское пояснение сравнения по классификации шага.
 func (r *heapFrames) compareExplanation(ev structures.HeapCompare, class heapCompareClass) string {
+	prefix := r.comparePrefix(ev, class.kind)
 	switch class.kind {
 	case heapCompareSiftUp:
 		if class.less {
-			return fmt.Sprintf(
-				"Сравниваем элемент (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: элемент меньше родителя — поднимаем его обменом.",
-				ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
-			)
+			return prefix + "элемент меньше родителя — поднимаем его обменом."
 		}
-		return fmt.Sprintf(
-			"Сравниваем элемент (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: элемент не меньше родителя — просеивание вверх останавливается.",
-			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
-		)
+		return prefix + "элемент не меньше родителя — просеивание вверх останавливается."
 	case heapCompareParentChild:
 		if class.less {
-			return fmt.Sprintf(
-				"Сравниваем ребёнка (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: ребёнок меньше — опускаем родителя обменом.",
-				ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
-			)
+			return prefix + "ребёнок меньше — опускаем родителя обменом."
 		}
-		return fmt.Sprintf(
-			"Сравниваем ребёнка (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: меньший ребёнок не меньше родителя — просеивание вниз останавливается.",
-			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
-		)
+		return prefix + "меньший ребёнок не меньше родителя — просеивание вниз останавливается."
 	default: // heapCompareChildren
 		if class.less {
-			return fmt.Sprintf(
-				"Сравниваем детей: правый (%d, %d) на индексе %d меньше левого (%d, %d) на индексе %d — выбираем правого как меньшего.",
-				ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
+			return prefix + fmt.Sprintf(
+				"меньше левого (%d, %d) на индексе %d — выбираем правого как меньшего.",
+				ev.ItemB.Priority, ev.ItemB.Value, ev.B,
 			)
 		}
-		return fmt.Sprintf(
-			"Сравниваем детей: правый (%d, %d) на индексе %d не меньше левого (%d, %d) на индексе %d — меньшим остаётся левый.",
-			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
+		return prefix + fmt.Sprintf(
+			"не меньше левого (%d, %d) на индексе %d — меньшим остаётся левый.",
+			ev.ItemB.Priority, ev.ItemB.Value, ev.B,
 		)
 	}
 }
