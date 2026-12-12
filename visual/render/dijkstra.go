@@ -186,24 +186,25 @@ func dijkstraAdjacencyList(g *graphs.WeightedGraph) [][]DijkstraAdjEntry {
 
 // dijkstraFrames — накапливает состояние между событиями и строит кадры.
 type dijkstraFrames struct {
-	directed  bool
-	start     int
-	target    int
-	vertices  []DijkstraVertexData
-	edges     []DijkstraEdgeData
-	adj       [][]DijkstraAdjEntry
-	dist      []int64
-	prev      []int
-	processed []int
-	active    int
-	edgeCheck *DijkstraEdgeCheck
-	entry     *DijkstraEntryData
-	heap      []DijkstraHeapEntry
-	path      []int
-	result    string
-	operation string
-	step      int
-	emit      func(frame.Frame)
+	directed          bool
+	start             int
+	target            int
+	vertices          []DijkstraVertexData
+	edges             []DijkstraEdgeData
+	adj               [][]DijkstraAdjEntry
+	dist              []int64
+	prev              []int
+	processed         []int
+	active            int
+	edgeCheck         *DijkstraEdgeCheck
+	entry             *DijkstraEntryData
+	heap              []DijkstraHeapEntry
+	path              []int
+	result            string
+	operation         string
+	initialPushFramed bool
+	step              int
+	emit              func(frame.Frame)
 }
 
 // dijkstraEmitter — адаптер algorithms.Emitter[graphs.DijkstraEvent] к
@@ -228,11 +229,36 @@ func (e dijkstraEmitter) Emit(ev graphs.DijkstraEvent) {
 }
 
 // push — запись добавлена в кучу; очередь снимка берётся из события.
+// Стартовая пара (0, start) — единственная вставка до проверки рёбер;
+// initialPushFramed фиксирует, что она уже объяснена как инициализация.
+// Специальное пояснение включается только при совпадении содержимого пары со
+// стартом; вставка до неё объясняется нейтрально и не выдаёт себя за
+// инициализацию или релаксацию. Эта ветка защитная: по текущему контракту
+// Dijkstra стартовая пара всегда идёт первой, она оставлена на случай
+// изменения порядка событий.
 func (r *dijkstraFrames) push(ev graphs.DijkstraPush) {
 	r.heap = dijkstraHeapEntries(ev.Queue)
 	r.entry = &DijkstraEntryData{Distance: ev.Item.Priority, Vertex: ev.Item.Value, Stale: false}
 	r.edgeCheck = nil
 	r.operation = fmt.Sprintf("вставка (%d, %d)", ev.Item.Priority, ev.Item.Value)
+
+	if !r.initialPushFramed {
+		if ev.Item.Priority == 0 && ev.Item.Value == r.start {
+			r.initialPushFramed = true
+			r.frame(fmt.Sprintf(
+				"Инициализация очереди: до проверки каких-либо рёбер кладём стартовую пару (%d, %d) — расстояние до стартовой вершины равно 0. Это исходная запись, а не улучшение расстояния релаксацией.",
+				ev.Item.Priority, ev.Item.Value,
+			))
+			return
+		}
+		// Защитный путь для гипотетического события не в порядке контракта.
+		r.frame(fmt.Sprintf(
+			"Добавляем в кучу запись (%d, %d). Стартовая пара ещё не обработана, поэтому это обычная вставка — не инициализация и не улучшение расстояния.",
+			ev.Item.Priority, ev.Item.Value,
+		))
+		return
+	}
+
 	r.frame(fmt.Sprintf(
 		"Релаксация улучшила расстояние вершины %d: добавляем в кучу запись (%d, %d). Старую запись не удаляем — она будет пропущена при извлечении, если устареет.",
 		ev.Item.Value, ev.Item.Priority, ev.Item.Value,

@@ -123,7 +123,7 @@ flowchart TD
 | `HeapPush` | элемент добавлен в конец массива, до sift up |
 | `HeapSiftUp` | началась реальная фаза sift up (индекс > 0) |
 | `HeapSiftDown` | началась реальная фаза sift down (после Pop осталось больше одного элемента) |
-| `HeapCompare` | фактическое сравнение `A` и `B`; `Less = less(ItemA, ItemB)`, значения до возможного обмена |
+| `HeapCompare` | фактическое сравнение `A` и `B`; `Kind` — вид: `HeapCompareSiftUp` (A — элемент, B — родитель), `HeapCompareChildren` (A — правый ребёнок, B — левый), `HeapCompareChosenChildParent` (A — выбранный ребёнок, B — родитель); `Less = less(ItemA, ItemB)`, значения до возможного обмена |
 | `HeapSwap` | фактический обмен `A` и `B`; значения до обмена |
 | `HeapPop` | корень извлечён, последний элемент перенесён в корень при `NewLen > 0`, длина уже уменьшена; до sift down |
 

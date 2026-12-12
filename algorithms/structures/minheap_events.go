@@ -30,14 +30,31 @@ type HeapSiftDown struct {
 	Index int // индекс элемента, который будет опускаться
 }
 
+// HeapCompareKind — семантический вид сравнения в sift-фазе: избавляет
+// наблюдателя от повторного вывода ролей A и B по индексам.
+type HeapCompareKind int
+
+const (
+	// HeapCompareSiftUp — элемент против родителя при просеивании вверх:
+	// A — поднимаемый элемент, B — его родитель.
+	HeapCompareSiftUp HeapCompareKind = iota
+	// HeapCompareChildren — правый ребёнок против левого при выборе
+	// меньшего: A — правый, B — левый.
+	HeapCompareChildren
+	// HeapCompareChosenChildParent — выбранный ребёнок против родителя:
+	// A — ребёнок, B — родитель.
+	HeapCompareChosenChildParent
+)
+
 // HeapCompare — фактическое сравнение элементов в позициях A и B в том же
 // порядке операндов, в котором его выполнил алгоритм:
 // Less = less(ItemA, ItemB). Значения — до возможного обмена.
 type HeapCompare struct {
-	A, B  int  // сравниваемые позиции массива
-	ItemA Item // значение в позиции A
-	ItemB Item // значение в позиции B
-	Less  bool // less(ItemA, ItemB)
+	Kind  HeapCompareKind // семантический вид сравнения
+	A, B  int             // сравниваемые позиции массива
+	ItemA Item            // значение в позиции A
+	ItemB Item            // значение в позиции B
+	Less  bool            // less(ItemA, ItemB)
 }
 
 // HeapSwap — фактический обмен элементов в позициях A и B;

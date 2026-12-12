@@ -198,54 +198,55 @@ func (r *heapFrames) compareStep(ev structures.HeapCompare) {
 		Less:  ev.Less,
 	}
 	r.swap = nil
-	if r.phase == HeapPhaseSiftUp {
-		r.active = ev.A
-	} else {
-		r.active = ev.B
-	}
+	active, explanation := r.compareOutcome(ev)
+	r.active = active
 	r.operation = fmt.Sprintf("сравнение индексов %d и %d", ev.A, ev.B)
-	r.frame(r.compareExplanation(ev, r.phase))
+	r.frame(explanation)
 }
 
-// compareExplanation — русское пояснение сравнения по фазе и его результату.
-func (r *heapFrames) compareExplanation(ev structures.HeapCompare, phase string) string {
-	if phase == HeapPhaseSiftUp {
-		if ev.Less {
-			return fmt.Sprintf(
-				"Сравниваем элемент (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: элемент меньше родителя — поднимаем его обменом.",
-				ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
-			)
-		}
-		return fmt.Sprintf(
-			"Сравниваем элемент (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: элемент не меньше родителя — просеивание вверх останавливается.",
-			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
-		)
-	}
-
-	// sift down: сравнение соседних детей (A — правый, B — левый) или
-	// выбранного ребёнка с родителем (B — родитель A).
-	if ev.B == (ev.A-1)/2 {
-		if ev.Less {
-			return fmt.Sprintf(
-				"Сравниваем ребёнка (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: ребёнок меньше — опускаем родителя обменом.",
-				ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
-			)
-		}
-		return fmt.Sprintf(
-			"Сравниваем ребёнка (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: меньший ребёнок не меньше родителя — просеивание вниз останавливается.",
-			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
-		)
-	}
-	if ev.Less {
-		return fmt.Sprintf(
-			"Сравниваем детей: правый (%d, %d) на индексе %d меньше левого (%d, %d) на индексе %d — выбираем правого как меньшего.",
-			ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
-		)
-	}
+// compareWithParentPrefix — общий формат сравнения элемента кучи с
+// родителем; role — название первого операнда («элемент» / «ребёнка»).
+func compareWithParentPrefix(role string, ev structures.HeapCompare) string {
 	return fmt.Sprintf(
-		"Сравниваем детей: правый (%d, %d) на индексе %d не меньше левого (%d, %d) на индексе %d — меньшим остаётся левый.",
-		ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
+		"Сравниваем %s (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: ",
+		role, ev.ItemA.Priority, ev.ItemA.Value, ev.A, ev.ItemB.Priority, ev.ItemB.Value, ev.B,
 	)
+}
+
+// compareOutcome — единый проход по сравнению в sift-фазе: активная позиция
+// шага и русское пояснение строятся в одной ветви по семантическому Kind.
+// Sift up подсвечивает A; сравнение выбранного ребёнка с родителем — B; при
+// сравнении детей активен выбранный ребёнок — правый A при Less, иначе левый B.
+func (r *heapFrames) compareOutcome(ev structures.HeapCompare) (active int, explanation string) {
+	switch ev.Kind {
+	case structures.HeapCompareSiftUp:
+		prefix := compareWithParentPrefix("элемент", ev)
+		if ev.Less {
+			return ev.A, prefix + "элемент меньше родителя — поднимаем его обменом."
+		}
+		return ev.A, prefix + "элемент не меньше родителя — просеивание вверх останавливается."
+	case structures.HeapCompareChosenChildParent:
+		prefix := compareWithParentPrefix("ребёнка", ev)
+		if ev.Less {
+			return ev.B, prefix + "ребёнок меньше — опускаем родителя обменом."
+		}
+		return ev.B, prefix + "меньший ребёнок не меньше родителя — просеивание вниз останавливается."
+	default: // structures.HeapCompareChildren
+		prefix := fmt.Sprintf(
+			"Сравниваем детей: правый (%d, %d) на индексе %d ",
+			ev.ItemA.Priority, ev.ItemA.Value, ev.A,
+		)
+		if ev.Less {
+			return ev.A, prefix + fmt.Sprintf(
+				"меньше левого (%d, %d) на индексе %d — выбираем правого как меньшего.",
+				ev.ItemB.Priority, ev.ItemB.Value, ev.B,
+			)
+		}
+		return ev.B, prefix + fmt.Sprintf(
+			"не меньше левого (%d, %d) на индексе %d — меньшим остаётся левый.",
+			ev.ItemB.Priority, ev.ItemB.Value, ev.B,
+		)
+	}
 }
 
 // swapStep — фактический обмен: массив снимка уже в состоянии после
