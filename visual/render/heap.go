@@ -198,38 +198,10 @@ func (r *heapFrames) compareStep(ev structures.HeapCompare) {
 		Less:  ev.Less,
 	}
 	r.swap = nil
-	class := classifyHeapCompare(ev)
-	r.active = class.active
+	active, explanation := r.compareOutcome(ev)
+	r.active = active
 	r.operation = fmt.Sprintf("сравнение индексов %d и %d", ev.A, ev.B)
-	r.frame(r.compareExplanation(ev, class))
-}
-
-// heapCompareClass — единая классификация сравнения: вид, исход Less и
-// активная позиция шага. Считается один раз, чтобы подсветка и пояснение не
-// определяли роли независимо.
-type heapCompareClass struct {
-	kind   structures.HeapCompareKind
-	less   bool
-	active int
-}
-
-// classifyHeapCompare — единственное место выбора активной позиции по
-// семантическому виду сравнения из события. Sift up всегда подсвечивает A;
-// сравнение выбранного ребёнка с родителем — родителя B; при сравнении
-// детей активен выбранный ребёнок — правый A при Less, иначе левый B.
-func classifyHeapCompare(ev structures.HeapCompare) heapCompareClass {
-	switch ev.Kind {
-	case structures.HeapCompareChosenChildParent:
-		return heapCompareClass{kind: ev.Kind, less: ev.Less, active: ev.B}
-	case structures.HeapCompareChildren:
-		active := ev.B
-		if ev.Less {
-			active = ev.A
-		}
-		return heapCompareClass{kind: ev.Kind, less: ev.Less, active: active}
-	default: // structures.HeapCompareSiftUp
-		return heapCompareClass{kind: ev.Kind, less: ev.Less, active: ev.A}
-	}
+	r.frame(explanation)
 }
 
 // compareWithParentPrefix — общий формат сравнения элемента кучи с
@@ -241,44 +213,36 @@ func compareWithParentPrefix(role string, ev structures.HeapCompare) string {
 	)
 }
 
-// comparePrefix — общий форматируемый префикс описания сравнения: какие
-// позиции и значения сравниваются. Концовка текста зависит от классификации.
-func (r *heapFrames) comparePrefix(ev structures.HeapCompare, kind structures.HeapCompareKind) string {
-	switch kind {
+// compareOutcome — единый проход по сравнению в sift-фазе: активная позиция
+// шага и русское пояснение строятся в одной ветви по семантическому Kind.
+// Sift up подсвечивает A; сравнение выбранного ребёнка с родителем — B; при
+// сравнении детей активен выбранный ребёнок — правый A при Less, иначе левый B.
+func (r *heapFrames) compareOutcome(ev structures.HeapCompare) (active int, explanation string) {
+	switch ev.Kind {
 	case structures.HeapCompareSiftUp:
-		return compareWithParentPrefix("элемент", ev)
+		prefix := compareWithParentPrefix("элемент", ev)
+		if ev.Less {
+			return ev.A, prefix + "элемент меньше родителя — поднимаем его обменом."
+		}
+		return ev.A, prefix + "элемент не меньше родителя — просеивание вверх останавливается."
 	case structures.HeapCompareChosenChildParent:
-		return compareWithParentPrefix("ребёнка", ev)
+		prefix := compareWithParentPrefix("ребёнка", ev)
+		if ev.Less {
+			return ev.B, prefix + "ребёнок меньше — опускаем родителя обменом."
+		}
+		return ev.B, prefix + "меньший ребёнок не меньше родителя — просеивание вниз останавливается."
 	default: // structures.HeapCompareChildren
-		return fmt.Sprintf(
+		prefix := fmt.Sprintf(
 			"Сравниваем детей: правый (%d, %d) на индексе %d ",
 			ev.ItemA.Priority, ev.ItemA.Value, ev.A,
 		)
-	}
-}
-
-// compareExplanation — русское пояснение сравнения по классификации шага.
-func (r *heapFrames) compareExplanation(ev structures.HeapCompare, class heapCompareClass) string {
-	prefix := r.comparePrefix(ev, class.kind)
-	switch class.kind {
-	case structures.HeapCompareSiftUp:
-		if class.less {
-			return prefix + "элемент меньше родителя — поднимаем его обменом."
-		}
-		return prefix + "элемент не меньше родителя — просеивание вверх останавливается."
-	case structures.HeapCompareChosenChildParent:
-		if class.less {
-			return prefix + "ребёнок меньше — опускаем родителя обменом."
-		}
-		return prefix + "меньший ребёнок не меньше родителя — просеивание вниз останавливается."
-	default: // structures.HeapCompareChildren
-		if class.less {
-			return prefix + fmt.Sprintf(
+		if ev.Less {
+			return ev.A, prefix + fmt.Sprintf(
 				"меньше левого (%d, %d) на индексе %d — выбираем правого как меньшего.",
 				ev.ItemB.Priority, ev.ItemB.Value, ev.B,
 			)
 		}
-		return prefix + fmt.Sprintf(
+		return ev.B, prefix + fmt.Sprintf(
 			"не меньше левого (%d, %d) на индексе %d — меньшим остаётся левый.",
 			ev.ItemB.Priority, ev.ItemB.Value, ev.B,
 		)
