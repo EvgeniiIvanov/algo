@@ -3,7 +3,7 @@
 //   форма → createStream(url, player, sink)
 //   плеер → renderFrame(frame, explanation, array) на каждый notify.
 
-import { attachPlaybackView, createPlayer } from "./player";
+import { attachPlaybackView, createPlayer, MAX_SPEED, MIN_SPEED } from "./player";
 import { createStream } from "./stream";
 import { renderFrame } from "./render";
 import {
@@ -307,6 +307,11 @@ function init(): void {
     else player.play();
   });
 
+  // Ползунок открывает весь публичный диапазон плеера (тикет 73):
+  // в разметке заданы начальные min/max, а здесь синхронизируем их
+  // с константами player.ts, чтобы пределы UI и плеера не разошлись.
+  speedEl.min = String(MIN_SPEED);
+  speedEl.max = String(MAX_SPEED);
   speedEl.addEventListener("input", () => {
     const value = Number(speedEl.value);
     player.setSpeed(value);
