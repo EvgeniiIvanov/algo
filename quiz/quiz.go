@@ -77,6 +77,9 @@ func (b *Bank) Validate() error {
 				return fmt.Errorf("блок %q: дубликат модуля %q", blk.ID, m.ID)
 			}
 			moduleIDs[m.ID] = true
+			if strings.TrimSpace(m.Title) == "" {
+				return fmt.Errorf("блок %q: модуль %q без названия", blk.ID, m.ID)
+			}
 			if len(m.Questions) == 0 {
 				return fmt.Errorf("модуль %q без вопросов", m.ID)
 			}
