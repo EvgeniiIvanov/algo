@@ -342,9 +342,31 @@ func TestRunDijkstraSequence(t *testing.T) {
 		t.Fatalf("исходный кадр: пояснение = %q", start.Explanation)
 	}
 
-	// Первая вставка — старт (0, 0) в пустую кучу.
+	// Первая вставка — старт (0, 0) в пустую кучу: это инициализация до
+	// проверки рёбер, а не улучшение расстояния релаксацией.
 	if distance, vertex, stale, ok := dijkstraEntryOf(t, frames[1]); !ok || distance != 0 || vertex != 0 || stale {
 		t.Fatalf("кадр шага 2: entry = (%d, %d, %v, %v), ожидается (0, 0, false, true)", distance, vertex, stale, ok)
+	}
+	if !strings.Contains(frames[1].Explanation, "Инициализация") || !strings.Contains(frames[1].Explanation, "стартовую пару (0, 0)") {
+		t.Fatalf("кадр шага 2: пояснение = %q, ожидается объяснение инициализации стартовой пары", frames[1].Explanation)
+	}
+	if strings.Contains(frames[1].Explanation, "Релаксация") || strings.Contains(frames[1].Explanation, "устарел") {
+		t.Fatalf("кадр шага 2: пояснение = %q, не должно говорить о релаксации или устаревшей записи", frames[1].Explanation)
+	}
+	// Последующие вставки по-прежнему объясняются улучшением релаксацией.
+	laterPushes := 0
+	for _, f := range frames[2:] {
+		op, _ := dijkstraData(t, f)["operation"].(string)
+		if !strings.HasPrefix(op, "вставка") {
+			continue
+		}
+		laterPushes++
+		if !strings.Contains(f.Explanation, "Релаксация улучшила") {
+			t.Fatalf("кадр шага %d: пояснение вставки = %q, ожидается объяснение релаксации", f.Step, f.Explanation)
+		}
+	}
+	if laterPushes == 0 {
+		t.Fatalf("нет ни одной вставки после стартовой — сценарий не проверяет пояснение релаксации")
 	}
 
 	// Успешная и неуспешная релаксация различимы полем relaxed.

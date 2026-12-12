@@ -202,6 +202,7 @@ type dijkstraFrames struct {
 	path      []int
 	result    string
 	operation string
+	pushed    bool
 	step      int
 	emit      func(frame.Frame)
 }
@@ -228,11 +229,23 @@ func (e dijkstraEmitter) Emit(ev graphs.DijkstraEvent) {
 }
 
 // push — запись добавлена в кучу; очередь снимка берётся из события.
+// Первая вставка запуска — стартовая пара (0, start) до проверки рёбер;
+// она объясняется как инициализация, а не как улучшение релаксацией.
 func (r *dijkstraFrames) push(ev graphs.DijkstraPush) {
 	r.heap = dijkstraHeapEntries(ev.Queue)
 	r.entry = &DijkstraEntryData{Distance: ev.Item.Priority, Vertex: ev.Item.Value, Stale: false}
 	r.edgeCheck = nil
 	r.operation = fmt.Sprintf("вставка (%d, %d)", ev.Item.Priority, ev.Item.Value)
+
+	if !r.pushed {
+		r.pushed = true
+		r.frame(fmt.Sprintf(
+			"Инициализация очереди: до проверки каких-либо рёбер кладём стартовую пару (%d, %d) — расстояние до стартовой вершины равно 0. Это исходная запись, а не улучшение расстояния релаксацией.",
+			ev.Item.Priority, ev.Item.Value,
+		))
+		return
+	}
+
 	r.frame(fmt.Sprintf(
 		"Релаксация улучшила расстояние вершины %d: добавляем в кучу запись (%d, %d). Старую запись не удаляем — она будет пропущена при извлечении, если устареет.",
 		ev.Item.Value, ev.Item.Priority, ev.Item.Value,

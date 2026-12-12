@@ -198,13 +198,30 @@ func (r *heapFrames) compareStep(ev structures.HeapCompare) {
 		Less:  ev.Less,
 	}
 	r.swap = nil
-	if r.phase == HeapPhaseSiftUp {
+	switch {
+	case r.phase == HeapPhaseSiftUp:
+		// Sift up: активен поднимаемый элемент A.
 		r.active = ev.A
-	} else {
+	case heapParentChildCompare(ev):
+		// Sift down, ребёнок A против родителя B: активен родитель,
+		// который будет опущен обменом.
+		r.active = ev.B
+	case ev.Less:
+		// Sift down, дети: A — правый, B — левый. Less=true значит, что
+		// правый меньше и выбран как активный ребёнок.
+		r.active = ev.A
+	default:
+		// Меньшим остался левый ребёнок B.
 		r.active = ev.B
 	}
 	r.operation = fmt.Sprintf("сравнение индексов %d и %d", ev.A, ev.B)
 	r.frame(r.compareExplanation(ev, r.phase))
+}
+
+// heapParentChildCompare — сравнение в sift down, где A — ребёнок, а B — его
+// родитель. Иначе это сравнение двух детей: A — правый, B — левый.
+func heapParentChildCompare(ev structures.HeapCompare) bool {
+	return ev.B == (ev.A-1)/2
 }
 
 // compareExplanation — русское пояснение сравнения по фазе и его результату.
@@ -224,7 +241,7 @@ func (r *heapFrames) compareExplanation(ev structures.HeapCompare, phase string)
 
 	// sift down: сравнение соседних детей (A — правый, B — левый) или
 	// выбранного ребёнка с родителем (B — родитель A).
-	if ev.B == (ev.A-1)/2 {
+	if heapParentChildCompare(ev) {
 		if ev.Less {
 			return fmt.Sprintf(
 				"Сравниваем ребёнка (%d, %d) на индексе %d с родителем (%d, %d) на индексе %d: ребёнок меньше — опускаем родителя обменом.",

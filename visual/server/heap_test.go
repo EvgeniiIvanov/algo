@@ -450,6 +450,60 @@ func TestRunHeapSequence(t *testing.T) {
 	}
 }
 
+// TestRunHeapSiftDownRightChild — при выборе правого ребёнка в sift down
+// активной становится правая позиция: A — правый ребёнок, B — левый, и
+// Less=true. Существующий сценарий продолжает проверять выбор левого
+// ребёнка и сравнение выбранного ребёнка с родителем.
+func TestRunHeapSiftDownRightChild(t *testing.T) {
+	frames := doRunHeapSSE(t, heapParams(map[string]string{"items": "1 1\n8 2\n3 3\n9 4"}))
+	assertHeapFrames(t, frames)
+
+	idx := -1
+	for i, f := range frames {
+		if heapPhaseOf(t, f) != render.HeapPhaseSiftDown {
+			continue
+		}
+		raw := heapData(t, f)["compare"]
+		if raw == nil {
+			continue
+		}
+		m := raw.(map[string]any)
+		a := heapNum(t, f, m["a"], "compare.a")
+		b := heapNum(t, f, m["b"], "compare.b")
+		less, _ := m["less"].(bool)
+		if a == 2 && b == 1 && less {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("нет кадра сравнения детей с выбором правого ребёнка (A=2, B=1, less=true)")
+	}
+	childCompare := frames[idx]
+	if active := heapActiveOf(t, childCompare); active != 2 {
+		t.Fatalf("кадр шага %d: active = %d, ожидается 2 (выбранный правый ребёнок A)", childCompare.Step, active)
+	}
+	for _, substring := range []string{"правый", "меньше левого", "выбираем правого"} {
+		if !strings.Contains(childCompare.Explanation, substring) {
+			t.Fatalf("кадр шага %d: пояснение = %q, ожидается упоминание %q", childCompare.Step, childCompare.Explanation, substring)
+		}
+	}
+
+	// Следующее сравнение — выбранный ребёнок с родителем: поведение
+	// прежнее, активен родитель B, который будет опущен обменом.
+	parentCompare := frames[idx+1]
+	if phase := heapPhaseOf(t, parentCompare); phase != render.HeapPhaseSiftDown {
+		t.Fatalf("кадр шага %d: phase = %q, ожидается sift-down", parentCompare.Step, phase)
+	}
+	compareParent := heapData(t, parentCompare)["compare"].(map[string]any)
+	if a, b := heapNum(t, parentCompare, compareParent["a"], "compare.a"), heapNum(t, parentCompare, compareParent["b"], "compare.b"); a != 2 || b != 0 {
+		t.Fatalf("кадр шага %d: compare родителя A=%d, B=%d, ожидается A=2, B=0", parentCompare.Step, a, b)
+	}
+	if active := heapActiveOf(t, parentCompare); active != 0 {
+		t.Fatalf("кадр шага %d: active = %d, ожидается 0 (родитель B)", parentCompare.Step, active)
+	}
+}
+
 // TestRunHeapEmptyScenario — пустое значение items — валидный пустой
 // сценарий: только исходный кадр с пустой кучей, без ошибок до SSE.
 func TestRunHeapEmptyScenario(t *testing.T) {
