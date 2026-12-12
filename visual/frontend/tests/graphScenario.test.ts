@@ -63,6 +63,21 @@ describe("parseGraphEdgesInput", () => {
     expect(() => parseGraphEdgesInput("-1 2", 4, false)).toThrow("вне диапазона вершин 0..3");
   });
 
+  // Регрессия тикета 69: при vertices=0 ребро «0 1» отклоняется отдельной
+  // ошибкой о пустом графе, а не диапазоном 0..-1 (который раньше не
+  // пропускал пользователя до серверного сообщения).
+  it("на пустом графе ребро отклоняется сообщением о пустом графе, без 0..-1", () => {
+    let message = "";
+    try {
+      parseGraphEdgesInput("0 1", 0, false);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("строка 1: граф без вершин");
+    expect(message).toContain("0 1");
+    expect(message).not.toContain("0..-1");
+  });
+
   it("отвергает дубликат в undirected в обоих порядках и принимает в directed", () => {
     expect(() => parseGraphEdgesInput("0 1\n1 0", 4, false)).toThrow("дубликат ребра");
     expect(() => parseGraphEdgesInput("0 1\n0 1", 4, false)).toThrow("дубликат ребра");
@@ -184,6 +199,14 @@ describe("parseGraphScenario", () => {
     expect(() =>
       parseGraphScenario(fields({ mode: "bfs", vertices: "0", edges: "", start: "0" })),
     ).toThrow("граф без вершин: обходу bfs не с чего начаться");
+  });
+
+  // UI-путь регрессии тикета 69: форма с vertices=0 и ребром «0 1» должна
+  // получать сообщение о пустом графе, а не бессмысленный диапазон 0..-1.
+  it("ребро на пустом графе отклоняется сообщением о пустом графе до Run", () => {
+    const act = () => parseGraphScenario(fields({ vertices: "0", edges: "0 1" }));
+    expect(act).toThrow("граф без вершин");
+    expect(act).not.toThrow("0..-1");
   });
 
   it("зеркалит лимиты сервера: 20 вершин и 100 рёбер", () => {
