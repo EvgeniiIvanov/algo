@@ -3,7 +3,7 @@
 //   форма → createStream(url, player, sink)
 //   плеер → renderFrame(frame, explanation, array) на каждый notify.
 
-import { createPlayer } from "./player";
+import { attachPlaybackView, createPlayer } from "./player";
 import { createStream } from "./stream";
 import { renderFrame } from "./render";
 import {
@@ -43,7 +43,6 @@ import { parseGraphScenario } from "./graph";
 import { parseHeapItems } from "./heap";
 import { parseDijkstraScenario } from "./dijkstra";
 import { parseLevenshteinScenario } from "./levenshtein";
-import type { Frame } from "./types";
 
 const ALGORITHMS = [
   "binary-search",
@@ -178,23 +177,20 @@ function init(): void {
     stepForwardEl.disabled = total === 0 || index >= total - 1;
   };
 
-  const render = (frame: Frame): void => {
-    try {
-      if (renderFrame(frame, explanationEl, arrayEl)) {
-        playerEl.hidden = false;
-        updatePlayerControls();
-      }
-    } catch (err) {
-      // Повреждённый кадр (дрейф версий backend/frontend) не должен выходить
-      // исключением из таймера плеера: останавливаем воспроизведение и
-      // показываем понятную ошибку вместо немого зависания.
-      player.pause();
-      explanationEl.textContent = `Ошибка отображения кадра: ${(err as Error).message}`;
+  attachPlaybackView(player, {
+    render: (frame) => renderFrame(frame, explanationEl, arrayEl),
+    onRendered: () => {
+      playerEl.hidden = false;
       updatePlayerControls();
-    }
-  };
-
-  player.subscribe(render);
+    },
+    onError: (message) => {
+      // Повреждённый кадр (дрейф версий backend/frontend) не должен выходить
+      // исключением из таймера плеера: плеер уже остановлен, показываем
+      // понятную ошибку и обновляем контролы.
+      explanationEl.textContent = message;
+      updatePlayerControls();
+    },
+  });
 
   runEl.addEventListener("click", () => {
     try {
